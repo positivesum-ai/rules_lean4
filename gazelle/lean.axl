@@ -1,0 +1,155 @@
+"""Generate lean_library targets (@rules_lean4//lean) for Lean 4 sources: one per module.
+
+A Lean package is enabled by `# gazelle:lean_root <dir>` in its BUILD, `<dir>` its path
+from the workspace root (where the lakefile is): a module's name is its file's path below
+it (`proofs/Foo/Order/Lattice.lean` is `Foo.Order.Lattice`). Each directory gets a BUILD with a
+target per file, named for it, with the modules it imports as deps: this package's through
+gazelle's index, a lake dependency's from its prebuilt repository (`@mathlib//:Mathlib.X`,
+see @rules_lean4//lean:extensions.bzl), the toolchain's own (Init, Std, Lean, Lake) none. A
+module-system file (`module`) is `is_module`, and the kinds of its imports are listed:
+`private_deps` (imported without `public`), `meta_deps`, `import_all_deps`. A
+`proofs_test` replays the directory's modules through the kernel again (leanchecker).
+"""
+
+aspect.gazelle_rule_kind("lean_library", {
+    "From": "@rules_lean4//lean:defs.bzl",
+    "NonEmptyAttrs": ["src"],
+    "MergeableAttrs": ["src", "module", "is_module"],
+    "ResolveAttrs": ["deps", "private_deps", "meta_deps", "import_all_deps"],
+})
+
+aspect.gazelle_rule_kind("lean_proof_test", {
+    "From": "@rules_lean4//lean:defs.bzl",
+    "NonEmptyAttrs": ["deps"],
+    "MergeableAttrs": ["deps"],
+})
+
+# Top-level namespaces of lake dependencies -> the repository (`use_repo`d in MODULE.bazel)
+# of their prebuilt modules.
+EXTERNAL = {
+    "Mathlib": "mathlib",
+    "Batteries": "batteries",
+    "Aesop": "aesop",
+    "Qq": "qq",
+    "ProofWidgets": "proofwidgets",
+    "Plausible": "plausible",
+    "ImportGraph": "importgraph",
+    "LeanSearchClient": "leansearchclient",
+}
+TOOLCHAIN = ["Init", "Std", "Lean", "Lake"]
+
+def header(text):
+    """A Lean file's header: (imports, whether it declares `module`). Block comments nest.
+
+    Each import is (module, kinds), its kinds a list of `private` (in a module-system file,
+    one without `public`), `meta` and `all`.
+    """
+    imports = []
+    is_module = False
+    depth = 0
+    for line in text.split("\n"):
+        code = ""
+        i = 0
+        for _ in range(len(line) + 1):
+            if i >= len(line):
+                break
+            two = line[i:i + 2]
+            if two == "/-":
+                depth += 1
+                i += 2
+            elif two == "-/" and depth:
+                depth -= 1
+                i += 2
+            elif depth:
+                i += 1
+            elif two == "--":
+                break
+            else:
+                code += line[i]
+                i += 1
+        words = code.split()
+        if not words or words == ["prelude"]:
+            continue
+        if words == ["module"]:
+            is_module = True
+            continue
+        modifiers = []
+        for _ in range(3):
+            if words and words[0] in ("public", "meta", "private"):
+                modifiers.append(words[0])
+                words = words[1:]
+        if not words or words[0] != "import":
+            break
+        kinds = []
+        if is_module and "public" not in modifiers:
+            kinds.append("private")
+        if "meta" in modifiers:
+            kinds.append("meta")
+        if "all" in words[1:]:
+            kinds.append("all")
+        imports.extend([(m, kinds) for m in words[1:] if m != "all"])
+    return imports, is_module
+
+def declare_targets(ctx):
+    root = ctx.properties["lean_root"]
+    if not root:
+        return
+    prefix = ctx.rel + "/" if ctx.rel else ""
+    if not (prefix + "x").startswith(root + "/"):
+        fail("{}: below no lean_root ({})".format(ctx.rel, root))
+
+    names = []
+    for s in ctx.sources:
+        if s.path == "lakefile.lean":
+            continue
+        module = (prefix + s.path)[len(root) + 1:].removesuffix(".lean").replace("/", ".")
+        imports, is_module = header(s.query_results["header"])
+        by_kind = {"deps": [], "private_deps": [], "meta_deps": [], "import_all_deps": []}
+        for i, kinds in imports:
+            ns = i.split(".")[0]
+            if ns in TOOLCHAIN:
+                continue
+            for kind in ["deps"] + [k + "_deps" if k != "all" else "import_all_deps" for k in kinds]:
+                if ns in EXTERNAL:
+                    by_kind[kind].append("@{}//:{}".format(EXTERNAL[ns], i))
+                else:
+                    by_kind[kind].append(aspect.Import(id = i, provider = "lean", src = s.path))
+        attrs = {
+            "src": s.path,
+            "module": module,
+            "visibility": ["//visibility:public"],
+        }
+        if is_module:
+            attrs["is_module"] = True
+        for kind, deps in by_kind.items():
+            if deps:
+                attrs[kind] = deps
+        name = path.base(s.path).removesuffix(".lean")
+        names.append(name)
+        ctx.targets.add(
+            name = name,
+            kind = "lean_library",
+            attrs = attrs,
+            symbols = [aspect.Symbol(id = module, provider = "lean")],
+        )
+
+    if names:
+        ctx.targets.add(
+            name = "proofs_test",
+            kind = "lean_proof_test",
+            attrs = {"deps": [":" + n for n in sorted(names)]},
+        )
+
+aspect.orion_extension(
+    id = "lean",
+    properties = {
+        "lean_root": aspect.Property(type = "string", default = ""),
+    },
+    prepare = lambda cfg: aspect.PrepareResult(
+        sources = [aspect.SourceExtensions(".lean")],
+        queries = {
+            "header": aspect.RawQuery(filter = "**/*.lean"),
+        },
+    ),
+    declare = declare_targets,
+)
