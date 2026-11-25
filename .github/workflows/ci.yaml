@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    name: ${{ matrix.folder }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        folder: [., e2e/modules, e2e/mathlib]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: bazel-contrib/setup-bazel@0.15.0
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ matrix.folder }}
+          repository-cache: true
+      - name: Test
+        working-directory: ${{ matrix.folder }}
+        run: bazel test //...
+      - name: Lint (Batteries' #lint and the import shake, failing on a finding)
+        if: matrix.folder == 'e2e/mathlib'
+        working-directory: e2e/mathlib
+        run: >
+          bazel build //...
+          --aspects=//:linters.bzl%lean
+          --output_groups=rules_lint_human
+          --@rules_lean4//lean:lint_fail_on_violation
+
+  buildifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: bazel-contrib/setup-bazel@0.15.0
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+      - run: bazel run //:buildifier.check

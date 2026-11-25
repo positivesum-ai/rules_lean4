@@ -1,0 +1,26 @@
+# Cut a release when a tag v* is pushed: the archive (release_prep.sh), its attestation, and
+# the GitHub release. publish.yaml then opens the BCR pull request.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: The tag to release
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  attestations: write
+  contents: write
+
+jobs:
+  release:
+    uses: bazel-contrib/.github/.github/workflows/release_ruleset.yaml@v7.2.2
+    with:
+      prerelease: false
+      release_files: rules_lean4-*.tar.gz
+      tag_name: ${{ inputs.tag_name || github.ref_name }}

@@ -1,0 +1,12 @@
+{
+  "homepage": "https://github.com/OWNER/rules_lean4",
+  "maintainers": [
+    {
+      "name": "Positivesum.ai",
+      "github": "OWNER"
+    }
+  ],
+  "repository": ["github:OWNER/rules_lean4"],
+  "versions": [],
+  "yanked_versions": {}
+}
