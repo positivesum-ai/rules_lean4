@@ -26,11 +26,14 @@ git ls-files --cached --others --exclude-standard -- 'BUILD' '*/BUILD' 'BUILD.ba
 		# Read whole first, so a buildozer error stops prune rather than reading as targets.
 		targets="$(edit 'print name src' "//$package:%lean_library")"
 		[[ -n "$targets" ]] || continue
+		# Files the package's rules generate (a genrule's outs): not gone, only not yet built.
+		generated="$(edit 'print outs out' "//$package:*" 2>/dev/null || true)"
 		while read -r name src; do
 			case "$src" in
 			*:* | //* | @* | "(missing)") continue ;; # a label, not a file of this package
 			esac
 			[[ -f "${package:-.}/$src" ]] && continue
+			tr ' []' '\n\n\n' <<<"$generated" | grep -qxF -- "$src" && continue
 			echo "prune: //$package:$name ($src is gone)"
 			edit delete "//$package:$name" >/dev/null
 			edit "remove deps :$name" "//$package:%lean_proof_test" >/dev/null

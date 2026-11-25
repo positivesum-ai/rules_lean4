@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
-# The executable runs: `twice 21`.
+# The executable runs, succeeds, and prints `twice 21`.
 set -euo pipefail
-diff -u <(echo "twice 21 = 42") <("$1")
+out="$("$1")"
+diff -u <(echo "twice 21 = 42") <(echo "$out")

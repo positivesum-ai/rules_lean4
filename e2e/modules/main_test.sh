@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
-# The module-system executable runs and prints `top`.
+# The module-system executable runs, succeeds, and prints `top`.
 set -euo pipefail
-diff -u <(echo "top = 3") <("$1")
+out="$("$1")"
+diff -u <(echo "top = 3") <(echo "$out")
