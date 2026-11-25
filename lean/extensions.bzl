@@ -1,20 +1,25 @@
 """The `lean` module extension: the Lean toolchain, and prebuilt modules of lake packages.
 
     lean = use_extension("@rules_lean4//lean:extensions.bzl", "lean")
-    lean.toolchain(version = "4.36.0", sha256 = {"darwin_aarch64": "...", ...})
+    lean.toolchain(version = "4.36.0")
     lean.packages(lock = "//proofs:lean.lock.json")
-    use_repo(lean, "lean_toolchains", "mathlib")
-    register_toolchains("@lean_toolchains//:all")
+    use_repo(lean, "mathlib")
 
 `toolchain` downloads the Lean release for each platform (one fetched, the exec platform's),
-checked against its sha256. `packages` reads a lock written by `@rules_lean4//lean/repin` and makes
-a repository per lake package (`@mathlib`, `@batteries`, `@aesop`, ...) holding a
+checked against its sha256 (versions.bzl's, or the tag's). The root module's version wins;
+without one, the newest any module asks for; without any, DEFAULT_VERSION. rules_lean4
+registers the toolchains itself.
+
+`packages` reads a lock written by `@rules_lean4//lean/repin` and makes a repository per
+lake package (`@mathlib`, `@batteries`, `@aesop`, ...) holding a
 `lean_prebuilt_module` per module the lock lists, named by the module
 (`@mathlib//:Mathlib.Order.Lattice`), its deps its imports, with their kinds. Each
 module's files come from its `.ltar` in Mathlib's cache, downloaded by Bazel's downloader
 against the lock's sha256 (so the repository cache keeps them) and unpacked with the
 toolchain's `leantar`. No lake, git or second toolchain runs.
 """
+
+load(":versions.bzl", "DEFAULT_VERSION", "LEAN_VERSIONS")
 
 PLATFORMS = {
     # platform: (release artifact, exec constraints)
@@ -210,50 +215,85 @@ lean_cache_package = repository_rule(
 def _repo_name(package):
     return package.lower()
 
+def _version_key(version):
+    """`4.36.0` and `4.37.0-rc1` as comparable tuples (an rc before its release)."""
+    base, _, rc = version.partition("-rc")
+    return [int(p) for p in base.split(".")] + [int(rc) if rc else 1 << 30]
+
+def _toolchain(mctx):
+    """The Lean version, and each platform's sha256: the root module's tag, else the newest any
+    module asks for, else DEFAULT_VERSION. An explicit sha256 wins over versions.bzl's."""
+    tags = [(mod.is_root, tag) for mod in mctx.modules for tag in mod.tags.toolchain]
+    root = [tag for is_root, tag in tags if is_root]
+    if len(root) > 1:
+        fail("lean.toolchain: the root module has more than one")
+    if root:
+        chosen = root[0]
+    elif tags:
+        chosen = sorted([tag for _, tag in tags], key = lambda t: _version_key(t.version))[-1]
+    else:
+        chosen = None
+    version = chosen.version if chosen else DEFAULT_VERSION
+    for _, tag in tags:
+        if tag.version != version:
+            # buildifier: disable=print
+            print("lean.toolchain: Lean {} asked for, {} chosen ({})".format(
+                tag.version,
+                version,
+                "the root module's" if root else "the newest asked for",
+            ))
+    sha256 = dict(LEAN_VERSIONS.get(version, {}))
+    if chosen:
+        sha256.update(chosen.sha256)
+    for p in PLATFORMS:
+        if p not in sha256:
+            fail("lean.toolchain: Lean {} is not in rules_lean4's versions.bzl: give its sha256 for {}".format(version, p))
+    return version, sha256
+
 def _lean_impl(mctx):
-    version = None
-    locks = []
-    for mod in mctx.modules:
-        for tag in mod.tags.toolchain:
-            if version and tag.version != version:
-                fail("lean.toolchain: two versions, {} and {}".format(version, tag.version))
-            version = tag.version
-            for p in PLATFORMS:
-                if p not in tag.sha256:
-                    fail("lean.toolchain: no sha256 for " + p)
-                lean_release(name = "lean_" + p, version = version, platform = p, sha256 = tag.sha256[p])
-        locks += [tag.lock for tag in mod.tags.packages]
-    if not version:
-        fail("lean.toolchain(version = ...) is required")
+    version, sha256 = _toolchain(mctx)
+    for p in PLATFORMS:
+        lean_release(name = "lean_" + p, version = version, platform = p, sha256 = sha256[p])
     lean_toolchains(name = "lean_toolchains")
 
-    made = {}
-    for lock_label in locks:
-        lock = json.decode(mctx.read(lock_label))
-        if lock["lean"] != version:
-            fail("{} is for Lean {}, the toolchain is {}: run @rules_lean4//lean/repin".format(lock_label, lock["lean"], version))
-        repo = {m: _repo_name(e["package"]) for m, e in lock["modules"].items()}
-        by_repo = {}
-        for m, e in lock["modules"].items():
-            label = lambda i: ":" + i if repo[i] == repo[m] else "@{}//:{}".format(repo[i], i)
-            by_repo.setdefault(repo[m], {})[m] = {
-                "hash": e["hash"],
-                "sha256": e["sha256"],
-                "deps": [label(i) for i in e["imports"]],
-                "private_deps": [label(i) for i in e.get("private", [])],
-                "meta_deps": [label(i) for i in e.get("meta", [])],
-                "import_all_deps": [label(i) for i in e.get("all", [])],
-            }
-        for name, modules in by_repo.items():
-            if name in made:
-                fail("lean.packages: package {} in both {} and {}".format(name, made[name], lock_label))
-            made[name] = lock_label
-            lean_cache_package(
-                name = name,
-                modules = json.encode(modules),
-                url = lock["url"],
-                leantar = {p: "@lean_{}//:bin/leantar".format(p) for p in PLATFORMS},
-            )
+    # A repository per lake package. Two locks may bring one package (two lake packages in
+    # one workspace): at one revision its modules are merged, at two it fails.
+    repos = {}  # name -> struct(rev, url, lock, modules)
+    for mod in mctx.modules:
+        for tag in mod.tags.packages:
+            lock = json.decode(mctx.read(tag.lock))
+            if lock["lean"] != version:
+                fail("{} is for Lean {}, the toolchain is {}: run {}".format(
+                    tag.lock,
+                    lock["lean"],
+                    version,
+                    lock.get("update", "@rules_lean4//lean/repin"),
+                ))
+            repo = {m: _repo_name(e["package"]) for m, e in lock["modules"].items()}
+            revs = {_repo_name(p): r for p, r in lock.get("packages", {}).items()}
+            for m, e in lock["modules"].items():
+                label = lambda i: ":" + i if repo[i] == repo[m] else "@{}//:{}".format(repo[i], i)
+                name = repo[m]
+                if name not in repos:
+                    repos[name] = struct(rev = revs.get(name), url = lock["url"], lock = tag.lock, modules = {})
+                r = repos[name]
+                if r.rev != revs.get(name):
+                    fail("lean.packages: {} is at {} in {} and at {} in {}".format(name, r.rev, r.lock, revs.get(name), tag.lock))
+                r.modules[m] = {
+                    "hash": e["hash"],
+                    "sha256": e["sha256"],
+                    "deps": [label(i) for i in e["imports"]],
+                    "private_deps": [label(i) for i in e.get("private", [])],
+                    "meta_deps": [label(i) for i in e.get("meta", [])],
+                    "import_all_deps": [label(i) for i in e.get("all", [])],
+                }
+    for name, r in repos.items():
+        lean_cache_package(
+            name = name,
+            modules = json.encode(r.modules),
+            url = r.url,
+            leantar = {p: "@lean_{}//:bin/leantar".format(p) for p in PLATFORMS},
+        )
 
     # Its repositories follow from the tags and the locks alone: nothing for MODULE.bazel.lock
     # to keep (which would otherwise copy every lock into it).
@@ -264,7 +304,7 @@ lean = module_extension(
     tag_classes = {
         "toolchain": tag_class(attrs = {
             "version": attr.string(mandatory = True, doc = "The Lean release (`4.36.0`), as the lean-toolchain file's."),
-            "sha256": attr.string_dict(mandatory = True, doc = "Each platform's release archive's sha256."),
+            "sha256": attr.string_dict(doc = "Each platform's release archive's sha256; versions.bzl's if not given."),
         }),
         "packages": tag_class(attrs = {
             "lock": attr.label(mandatory = True, doc = "A lock written by @rules_lean4//lean/repin."),

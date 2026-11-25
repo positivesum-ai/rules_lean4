@@ -34,7 +34,10 @@ bzl_library(
 
 bzl_library(
     name = "extensions",
-    srcs = ["extensions.bzl"],
+    srcs = [
+        "extensions.bzl",
+        "versions.bzl",
+    ],
     visibility = ["//visibility:public"],
 )
 
