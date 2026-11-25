@@ -127,6 +127,8 @@ lean_toolchains = repository_rule(
 # ── Prebuilt modules from Mathlib's cache ────────────────────────────────────
 
 def _lean_cache_package_impl(rctx):
+    if rctx.attr.error:
+        fail(rctx.attr.error)
     modules = json.decode(rctx.attr.modules)
 
     # Every module's .ltar at once, each checked against the lock.
@@ -207,6 +209,7 @@ lean_cache_package = repository_rule(
         ),
         "url": attr.string(mandatory = True, doc = "The cache's file URL prefix (`<url><hash>.ltar`)."),
         "leantar": attr.string_keyed_label_dict(mandatory = True, doc = "Each platform's leantar."),
+        "error": attr.string(doc = "If set, fetching the repository fails with it (a missing or stale lock)."),
     },
 )
 
@@ -253,25 +256,53 @@ def _toolchain(mctx):
             fail("lean.toolchain: Lean {} is not in rules_lean4's versions.bzl: give its sha256 for {}".format(version, p))
     return version, sha256
 
+# The repositories a lock for Mathlib makes: made, failing when fetched, while the lock is
+# missing (so `use_repo` of them works before the first lock is written).
+KNOWN_PACKAGES = ["mathlib", "batteries", "aesop", "qq", "proofwidgets", "plausible", "importgraph", "leansearchclient", "cli"]
+
+def _warn(msg):
+    # buildifier: disable=print
+    print("WARNING: lean.packages: " + msg)
+
 def _lean_impl(mctx):
     version, sha256 = _toolchain(mctx)
     for p in PLATFORMS:
         lean_release(name = "lean_" + p, version = version, platform = p, sha256 = sha256[p])
     lean_toolchains(name = "lean_toolchains")
 
-    # A repository per lake package. Two locks may bring one package (two lake packages in
-    # one workspace): at one revision its modules are merged, at two it fails.
+    # A repository per lake package. A lock that is missing, or for another Lean, does not
+    # fail here: that would stop its own update target, which needs the toolchain. The root
+    # module's lock makes its packages' repositories fail when fetched, saying what to run;
+    # another module's is skipped. Two locks may bring one package: at one revision its
+    # modules are merged; at two, the root module's wins over another's, and two of the
+    # root's make the repository fail when fetched.
     repos = {}  # name -> struct(rev, url, lock, modules)
-    for mod in mctx.modules:
+    errors = {}  # name -> error, for repositories that fail when fetched
+    skipped = {}  # (name, lock) of another module's, conflicting
+    for mod in sorted(mctx.modules, key = lambda m: not m.is_root):
         for tag in mod.tags.packages:
+            update = "the update target of its lean_lock"
+
+            # Watched, so the lock's appearing re-runs the extension (`exists` alone is not).
+            mctx.watch(tag.lock)
+            if not mctx.path(tag.lock).exists:
+                if not mod.is_root:
+                    _warn("{} (of {}) does not exist: skipped".format(tag.lock, mod.name))
+                    continue
+                for name in KNOWN_PACKAGES:
+                    if name not in repos:
+                        errors.setdefault(name, "{} does not exist yet: run {}".format(tag.lock, update))
+                continue
             lock = json.decode(mctx.read(tag.lock))
+            update = lock.get("update", update)
             if lock["lean"] != version:
-                fail("{} is for Lean {}, the toolchain is {}: run {}".format(
-                    tag.lock,
-                    lock["lean"],
-                    version,
-                    lock.get("update", "@rules_lean4//lean/repin"),
-                ))
+                msg = "{} is for Lean {}, the toolchain is {}: run {}".format(tag.lock, lock["lean"], version, update)
+                if not mod.is_root:
+                    _warn(msg + " (skipped)")
+                    continue
+                for e in lock["modules"].values():
+                    errors.setdefault(_repo_name(e["package"]), msg)
+                continue
             repo = {m: _repo_name(e["package"]) for m, e in lock["modules"].items()}
             revs = {_repo_name(p): r for p, r in lock.get("packages", {}).items()}
             for m, e in lock["modules"].items():
@@ -279,9 +310,17 @@ def _lean_impl(mctx):
                 name = repo[m]
                 if name not in repos:
                     repos[name] = struct(rev = revs.get(name), url = lock["url"], lock = tag.lock, modules = {})
+                    errors.pop(name, None)
                 r = repos[name]
                 if r.rev != revs.get(name):
-                    fail("lean.packages: {} is at {} in {} and at {} in {}".format(name, r.rev, r.lock, revs.get(name), tag.lock))
+                    msg = "{} is at {} in {} and at {} in {}".format(name, r.rev, r.lock, revs.get(name), tag.lock)
+                    if mod.is_root:
+                        errors[name] = "lean.packages: " + msg
+                    else:
+                        if (name, tag.lock) not in skipped:
+                            _warn(msg + ": the first is used")
+                            skipped[(name, tag.lock)] = True
+                        continue
                 r.modules[m] = {
                     "hash": e["hash"],
                     "sha256": e["sha256"],
@@ -290,13 +329,13 @@ def _lean_impl(mctx):
                     "meta_deps": [label(i) for i in e.get("meta", [])],
                     "import_all_deps": [label(i) for i in e.get("all", [])],
                 }
+    leantar = {p: "@lean_{}//:bin/leantar".format(p) for p in PLATFORMS}
+    for name, error in errors.items():
+        lean_cache_package(name = name, modules = "{}", url = "", leantar = leantar, error = error)
     for name, r in repos.items():
-        lean_cache_package(
-            name = name,
-            modules = json.encode(r.modules),
-            url = r.url,
-            leantar = {p: "@lean_{}//:bin/leantar".format(p) for p in PLATFORMS},
-        )
+        if name in errors:
+            continue
+        lean_cache_package(name = name, modules = json.encode(r.modules), url = r.url, leantar = leantar)
 
     # Its repositories follow from the tags and the locks alone: nothing for MODULE.bazel.lock
     # to keep (which would otherwise copy every lock into it).
