@@ -50,3 +50,15 @@ cd e2e/mathlib/lean && lake update && lake exe cache get && cd ..
 bazel run //lean:lean_lock.update
 bazel run @multitool//tools/gazelle -- -repo_root=$PWD   # with ORION_EXTENSIONS_DIR=../../gazelle
 ```
+
+## Releasing
+
+Pushing a tag `vX.Y.Z` runs `release.yaml`: the archive and its attestation, the GitHub
+release, then `publish.yaml`, which opens the pull request to the Bazel Central Registry.
+Before the first release:
+
+- replace `OWNER` in `.bcr/metadata.template.json` (homepage, repository, the maintainer's
+  `github`) and in `publish.yaml`'s `registry_fork`, and add the maintainer's numeric
+  `github_user_id`; `publish.yaml` refuses to run while `OWNER` is left;
+- fork `bazelbuild/bazel-central-registry` to that owner, and add a token that may push to
+  the fork as the repository secret `BCR_PUBLISH_TOKEN`.

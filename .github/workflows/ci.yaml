@@ -12,13 +12,21 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.folder }} (${{ matrix.os }})
+    name: ${{ matrix.folder }} (${{ matrix.os }}${{ matrix.bazel && format(', Bazel {0}', matrix.bazel) || '' }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
         folder: [., e2e/modules, e2e/mathlib]
+        bazel: [""]
+        include:
+          # The oldest Bazel MODULE.bazel's bazel_compatibility allows.
+          - os: ubuntu-latest
+            folder: e2e/mathlib
+            bazel: 8.x
     runs-on: ${{ matrix.os }}
+    env:
+      USE_BAZEL_VERSION: ${{ matrix.bazel }}
     steps:
       - uses: actions/checkout@v4
       - uses: bazel-contrib/setup-bazel@0.15.0

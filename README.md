@@ -22,7 +22,7 @@ bazel run //proofs:main                  # an executable, compiled and linked
 - **Lint and gazelle.** Batteries' `#lint` and an import shake as a lint aspect, and a
   gazelle extension that writes the BUILD files from your `import` lines.
 
-Supported: macOS and Linux, on aarch64 and x86_64; Bazel 9. Windows is not.
+Supported: macOS and Linux, on aarch64 and x86_64; Bazel 8 and 9. Windows is not.
 
 ## Quick start
 
@@ -56,6 +56,10 @@ Write the lock, from a lake checkout of your dependencies:
 (cd proofs && lake update && lake exe cache get)
 bazel run //proofs:lean_lock.update
 ```
+
+Until the lock exists (or while it is for another Lean), `@mathlib` and the other package
+repositories still exist but fail when fetched, saying what to run; the update target
+needs none of them.
 
 Then each module is a target (the gazelle extension writes them for you):
 
@@ -147,8 +151,12 @@ modules, the proof test, and an executable whose `main` is in a module-system fi
   (`@mathlib//:Mathlib.Order.Lattice`), its deps its imports, with their kinds. Each
   module's files come from its `.ltar` in Mathlib's cache, fetched against the lock's
   sha256 and unpacked with the toolchain's `leantar`; the repository cache keeps them, and
-  no lake, git or second toolchain runs. Several locks (several lake packages) may bring
-  the same package: at one revision their modules are merged, at two it fails.
+  no lake, git or second toolchain runs. A missing lock, or one for another Lean, does not
+  fail the extension (its update target needs the toolchain): the root module's makes its
+  package repositories fail when fetched, naming the target to run; another module's is
+  skipped with a warning. Several locks may bring the same package: at one revision their
+  modules are merged; at two, the root module's wins over another module's, and two of the
+  root's make that repository fail when fetched.
 
 ## The lock (`@rules_lean4//lean:lock.bzl`)
 
@@ -169,6 +177,11 @@ lean_lock(
 )
 ```
 
+`lakefile` and `lock` are files of this BUILD file's package or labels in another
+(`//proofs:lakefile.toml`); there, export them and `lean-toolchain`
+(`exports_files(["lean-toolchain", "lean.lock.json"])`). `src_root` is a path relative to
+this package.
+
 - `bazel run //proofs:lean_lock.update` writes it. It follows the import lines from your
   sources (`srcs`, or every `.lean` below `src_root`) through the dependencies' sources in
   `.lake/packages`, and asks Mathlib's own cache tool for each module's file
@@ -188,6 +201,10 @@ load("@rules_lean4//lean:lint.bzl", "lint_lean_aspect")
 
 lean = lint_lean_aspect(linters = Label("@batteries//:Batteries.Tactic.Lint"))
 ```
+
+The linters are a module of your lock: `use_repo(lean, "batteries")` in MODULE.bazel, and
+`extra_modules = ["Batteries.Tactic.Lint"]` in your `lean_lock` unless something you import
+brings it already (Mathlib does).
 
 ```bash
 bazel build //... --aspects=//:linters.bzl%lean --output_groups=rules_lint_human
@@ -218,10 +235,12 @@ An [Aspect CLI](https://github.com/aspect-build/aspect-gazelle) (Orion) extensio
 from the directory `ORION_EXTENSIONS_DIR` names: keep a copy of
 `@rules_lean4//gazelle:lean.axl` there (bazel_lib's `write_source_file` keeps it current).
 
-- `# gazelle:lean_root proofs/src` enables it: a module's name is its path below that
-  directory (`.` for the workspace root). Every directory below gets a `lean_library` per
-  file and a `proofs_test`; a module-system file's is `is_module`, its imports listed by
-  kind from their modifiers.
+- `# gazelle:lean_root proofs/src`, in that directory's BUILD or one above it, enables it:
+  a module's name is its path below that directory (`.` for the workspace root). Every
+  directory below gets a `lean_library` per file and a `proofs_test`; a module-system
+  file's is `is_module`, its imports listed by kind from their modifiers. Directories not
+  below it are left alone. Keep gazelle out of lake's `.lake` (`.gitignore` it, as `lake new`
+  does, or `# gazelle:exclude **/.lake`).
 - Imports of your package resolve through gazelle's index; a dependency's by its top-level
   namespace (`Mathlib` → `@mathlib`, and the packages Mathlib requires);
   `# gazelle:lean_external Foo=foo,Bar=bar` adds others. The toolchain's own (`Init`,

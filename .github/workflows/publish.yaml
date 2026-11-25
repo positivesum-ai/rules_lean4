@@ -1,5 +1,7 @@
 # Open a pull request to the Bazel Central Registry for a release (the .bcr/ templates).
 # Needs a fork of bazel-central-registry and a token that may push to it (BCR_PUBLISH_TOKEN).
+# Before the first release, replace OWNER in .bcr/metadata.template.json and below
+# (CONTRIBUTING.md); `preflight` refuses to publish until then.
 name: Publish to BCR
 
 on:
@@ -8,6 +10,9 @@ on:
       tag_name:
         required: true
         type: string
+    secrets:
+      BCR_PUBLISH_TOKEN:
+        required: true
   workflow_dispatch:
     inputs:
       tag_name:
@@ -15,7 +20,19 @@ on:
         type: string
 
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No placeholders left
+        run: |
+          if grep -n 'OWNER' .bcr/metadata.template.json || grep -n '^ *registry_fork: OWNER/' .github/workflows/publish.yaml; then
+            echo "Replace OWNER there (CONTRIBUTING.md, Releasing) before publishing." >&2
+            exit 1
+          fi
+
   publish:
+    needs: preflight
     uses: bazel-contrib/publish-to-bcr/.github/workflows/publish.yaml@v0.2.2
     with:
       tag_name: ${{ inputs.tag_name }}
