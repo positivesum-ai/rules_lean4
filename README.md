@@ -1,19 +1,82 @@
 # rules_lean4
 
-Bazel rules for Lean 4, the Lean toolchain, and prebuilt lake dependencies (Mathlib and
-the packages it requires). They build a Lean package one module per target:
+Bazel rules for [Lean 4](https://lean-lang.org): one Lean module per target, the Lean
+release as a hermetic toolchain, and Mathlib (and the packages it requires) as prebuilt
+modules from Mathlib's own cache, so nothing of Mathlib is compiled.
 
 ```bash
 bazel build //proofs/...                 # type-check every module
 bazel test //proofs/...                  # and replay each through the kernel (leanchecker)
 bazel build //proofs/Foo/Order:Lattice   # one module and what it imports
-bazel run //proofs:main < input          # an executable, compiled and linked
+bazel run //proofs:main                  # an executable, compiled and linked
 ```
 
-Lake builds nothing: the package's lakefile is kept for the editor (`lake serve`) and for
-`repin`.
+- **Fine-grained and sandboxed.** Each module is its own action whose inputs are exactly
+  the files of what it imports. A change to a module-system file's private part (a proof,
+  an unexposed body) leaves its `.olean` the same, so its plain importers are cache hits.
+- **No lake at build time.** Lake builds nothing: Mathlib's modules come from its cache,
+  each `.ltar` fetched by Bazel's downloader against a sha256 in your lock. Your lakefile
+  stays for the editor (`lake serve`) and for writing the lock.
+- **Hermetic executables.** `lean_binary` compiles C with the release's own `leanc` (its
+  clang, headers, linker and sysroot), not the host's C toolchain.
+- **Lint and gazelle.** Batteries' `#lint` and an import shake as a lint aspect, and a
+  gazelle extension that writes the BUILD files from your `import` lines.
 
-## Rules (`defs.bzl`)
+Supported: macOS and Linux, on aarch64 and x86_64; Bazel 9. Windows is not.
+
+## Quick start
+
+`MODULE.bazel`:
+
+```starlark
+bazel_dep(name = "rules_lean4", version = "0.1.0")
+
+lean = use_extension("@rules_lean4//lean:extensions.bzl", "lean")
+lean.toolchain(version = "4.36.0")                # as your lean-toolchain says
+lean.packages(lock = "//proofs:lean.lock.json")   # if you use Mathlib
+use_repo(lean, "mathlib")
+```
+
+`proofs/BUILD`, beside your `lakefile.toml` (here `srcDir = "src"`):
+
+```starlark
+load("@rules_lean4//lean:defs.bzl", "lean_binary", "lean_library", "lean_proof_test")
+load("@rules_lean4//lean:lock.bzl", "lean_lock")
+
+lean_lock(
+    name = "lean_lock",
+    lakefile = "lakefile.toml",
+    src_root = "src",
+)
+```
+
+Write the lock, from a lake checkout of your dependencies:
+
+```bash
+(cd proofs && lake update && lake exe cache get)
+bazel run //proofs:lean_lock.update
+```
+
+Then each module is a target (the gazelle extension writes them for you):
+
+```starlark
+lean_library(
+    name = "Lattice",
+    src = "Lattice.lean",
+    module = "Foo.Order.Lattice",
+    deps = ["@mathlib//:Mathlib.Order.Lattice"],
+)
+
+lean_proof_test(
+    name = "proofs_test",
+    deps = [":Lattice"],
+)
+```
+
+`e2e/mathlib` is a complete example: a lake package in `lean/` with its sources below
+`lean/src`, its lock, generated BUILD files, an executable and the lint.
+
+## Rules (`@rules_lean4//lean:defs.bzl`)
 
 - `lean_library(name, src, module, deps, options, is_module, private_deps, meta_deps,
   import_all_deps)`: one Lean file, compiled to its `.olean` and `.ilean`, and for a
@@ -24,7 +87,7 @@ Lake builds nothing: the package's lakefile is kept for the editor (`lake serve`
 - `lean_prebuilt_module`: a module compiled elsewhere, by its files. The package
   repositories below are made of these.
 - `lean_binary(name, main)`: an executable, its `main` from the module `main`, as lake
-  links a `lean_exe`. Tag it `manual`, so `//...` type-checks without compiling C.
+  links a `lean_exe`. Tag it `manual` if `//...` should type-check without compiling C.
 
 Each compile is `lean <src> --setup <json> -o <olean> -i <ilean>`, as lake drives lean. The
 setup JSON gives the module's name and maps every module it imports, directly or not, to
@@ -35,12 +98,11 @@ never flattens the import closure.
 
 The same action writes the module's C (`-c`), which only a `lean_binary` reads. The binary's
 aspect compiles the C of every module it imports, directly or not, once per module (a
-`lean_library`'s, or for a prebuilt module the C from Mathlib's cache, about 1,600 modules
-for an executable importing a large part of Mathlib), with `leanc -c -O3 -DNDEBUG -DLEAN_EXPORTING` as lake does;
-then `leanc` links them with the release's static libraries (Init, Std, Lean, Lake, gmp,
-libuv, OpenSSL). `leanc` is the release's own clang, with its own headers, linker and
-sysroot (`cc_files`), so no C toolchain of the host's is used. The first binary compiles
-them all; Bazel caches them for the next.
+`lean_library`'s, or for a prebuilt module the C from Mathlib's cache), with
+`leanc -c -O3 -DNDEBUG -DLEAN_EXPORTING` as lake does; then `leanc` links them with the
+release's static libraries (Init, Std, Lean, Lake, gmp, libuv, OpenSSL). The first binary
+compiles them all (about 1,600 modules for one that imports a broad slice of Mathlib);
+Bazel caches them for the next.
 
 ## The module system
 
@@ -62,62 +124,64 @@ Lean's `importModulesCore` decides and as lake rebuilds:
 | `import all`, or any non-module file   | every part                        |
 
 The setup lists each module once, at the widest level any import path reaches it, and the
-action's inputs are those files alone. So a change to a module's private part (a proof, an
-unexposed body, a private definition) leaves its `.olean` the same, and a module that
-imports it plainly is an action cache hit; only its `meta`, `import all` and non-module
-importers rebuild. A non-module file reads every part of everything it imports, and its
-imports are of no kind (setting one fails). A module cannot import a non-module file (Lean
-refuses). `compiler.postponeCompile` (code generation in a separate `leanir` step) is not
-supported: the option fails the target.
+action's inputs are those files alone. So a change to a module's private part leaves its
+`.olean` the same, and a module that imports it plainly is an action cache hit; only its
+`meta`, `import all` and non-module importers rebuild. A non-module file reads every part of
+everything it imports, and its imports are of no kind (setting one fails). A module cannot
+import a non-module file (Lean refuses). `compiler.postponeCompile` (code generation in a
+separate `leanir` step) is not supported: the option fails the target.
 
 `e2e/modules` exercises it: a public chain, private imports, `import all`,
 `public meta import` with an elaborator run at compile time, a plain file importing
-modules, the proof test, and an executable whose `main` is in a module-system file
-(`cd e2e/modules && bazel test //...`).
+modules, the proof test, and an executable whose `main` is in a module-system file.
 
-## Toolchain and packages (`extensions.bzl`)
+## The toolchain and packages (`@rules_lean4//lean:extensions.bzl`)
+
+- `lean.toolchain(version, sha256 = {})`: the Lean release from GitHub, checked against its
+  sha256, one repository per platform (only the exec platform's is fetched). The sha256s of
+  the releases in `lean/versions.bzl` are known; for another, give them. The root module's
+  version wins; without one, the newest any module asks for; without any, the default.
+  rules_lean4 registers the toolchains.
+- `lean.packages(lock)`: a repository per lake package in the lock (`@mathlib`,
+  `@batteries`, `@aesop`, `@qq`, ...), a target per module named for it
+  (`@mathlib//:Mathlib.Order.Lattice`), its deps its imports, with their kinds. Each
+  module's files come from its `.ltar` in Mathlib's cache, fetched against the lock's
+  sha256 and unpacked with the toolchain's `leantar`; the repository cache keeps them, and
+  no lake, git or second toolchain runs. Several locks (several lake packages) may bring
+  the same package: at one revision their modules are merged, at two it fails.
+
+## The lock (`@rules_lean4//lean:lock.bzl`)
+
+The lock lists the dependency modules your package reaches, not all of Mathlib (a package
+of a few dozen files using algebra, order theory and analysis reaches about 1,600 of the
+9,135 modules of Mathlib and its dependencies), each with its cache hash, the sha256 of its
+`.ltar`, its lake package and its imports with their kinds.
 
 ```starlark
-bazel_dep(name = "rules_lean4", version = "...")
-
-lean = use_extension("@rules_lean4//lean:extensions.bzl", "lean")
-lean.toolchain(version = "4.36.0", sha256 = {"darwin_aarch64": "...", ...})
-lean.packages(lock = "//proofs:lean.lock.json")
-use_repo(lean, "lean_toolchains", "mathlib")
-register_toolchains("@lean_toolchains//:all")
+lean_lock(
+    name = "lean_lock",
+    lakefile = "lakefile.toml",   # its directory has lake-manifest.json, lean-toolchain, .lake/
+    src_root = "src",             # where module names start (lake's srcDir; gazelle's lean_root)
+    srcs = [...],                 # optional: files or filegroups of your sources
+    exclude = ["scratch/*"],      # without srcs: files below src_root that are not modules
+    extra_modules = [],           # modules no source imports, e.g. a linter's
+    lock = "lean.lock.json",      # the default
+)
 ```
 
-- `toolchain`: the Lean release from GitHub, checked against its sha256. One repository per
-  platform; only the exec platform's is fetched.
-- `packages`: a repository per lake package in the lock (`@mathlib`, `@batteries`, `@aesop`,
-  `@qq`, ...), a target per module named for it (`@mathlib//:Mathlib.Order.Lattice`), its
-  deps its imports. Each module's files come from its `.ltar` in Mathlib's cache
-  (`https://cache.mathlib.org/mathlib4-master/f/<hash>.ltar`), fetched by Bazel's
-  downloader against the lock's sha256 and unpacked with the toolchain's `leantar`.
-  The repository cache keeps them, and no lake, git or second toolchain runs.
+- `bazel run //proofs:lean_lock.update` writes it. It follows the import lines from your
+  sources (`srcs`, or every `.lean` below `src_root`) through the dependencies' sources in
+  `.lake/packages`, and asks Mathlib's own cache tool for each module's file
+  (`lake exe cache lookup`; the hashing is Mathlib's). It runs Bazel's Lean, and checks your
+  `lean-toolchain` names the same version; `lake` comes from PATH (or the `lake`
+  attribute). Rerun it after `lake update`, a Mathlib bump (with `lean.toolchain`'s version),
+  or a new import the lock doesn't have yet.
+- `bazel test //proofs:lean_lock_test`, made when `srcs` are given: with no lake and no
+  network, the lock has every module your sources import from outside the package and the
+  toolchain, and the lock, `lean-toolchain` and Bazel's Lean are one version. Its failure
+  names the update target to run.
 
-## The lock (`lean.lock.json`)
-
-It lists the dependency modules the package reaches (a package of a few dozen files using
-algebra, order theory and analysis reaches about 1,600 of Mathlib's 9,135 and its
-dependencies' at v4.36.0), each with its cache hash, the sha256 of its `.ltar`, its lake
-package and its imports, with a module-system file's import kinds (`private`, `meta`,
-`all`), which the packages' targets carry as a `lean_library`'s do. `repin.py` writes it from a lake checkout: it follows the import
-lines from the package's files through the packages' sources, and asks Mathlib's own cache
-tool for each module's file (`lake exe cache lookup`; the hashing is its own). Rerun it
-after bumping Mathlib (with `lean-toolchain` and `lean.toolchain`'s version and hashes) or
-importing a Mathlib module the lock doesn't have yet:
-
-```bash
-(cd proofs && lake update && lake exe cache get)   # if not done
-bazel run @rules_lean4//lean/repin -- proofs
-bazel run gazelle -- proofs       # regenerate the package's BUILD files
-```
-
-## Lint (`lint.bzl`)
-
-`lint_lean_aspect` is a rules_lint-compatible aspect (it writes rules_lint's report files
-and output groups, so `aspect lint` runs it, without depending on rules_lint):
+## Lint (`@rules_lean4//lean:lint.bzl`)
 
 ```starlark
 load("@rules_lean4//lean:lint.bzl", "lint_lean_aspect")
@@ -125,13 +189,17 @@ load("@rules_lean4//lean:lint.bzl", "lint_lean_aspect")
 lean = lint_lean_aspect(linters = Label("@batteries//:Batteries.Tactic.Lint"))
 ```
 
-It runs Batteries' environment linters, `#lint` (what Mathlib's `lake lint` runs),
-over each `lean_library`'s own declarations. Each module's lint is a generated file that
-imports `Batteries.Tactic.Lint` and the module and runs the linters, elaborated as a
-module is; its errors are the report. A finding is silenced at its declaration with
-`@[nolint <linter>]`; `disabled` turns a linter off everywhere (`defsWithUnderscore`, say,
-where names follow another language's fields). `--@rules_lean4//lean:lint_fail_on_violation`
-fails the action on a finding instead of writing its exit code for `aspect lint`.
+```bash
+bazel build //... --aspects=//:linters.bzl%lean --output_groups=rules_lint_human
+```
+
+It runs Batteries' environment linters, `#lint` (what Mathlib's `lake lint` runs), over
+each `lean_library`'s own declarations. Each module's lint is a generated file that imports
+the linters and the module and runs them, elaborated as a module is; its errors are the
+report. A finding is silenced at its declaration with `@[nolint <linter>]`; `disabled` turns
+a linter off everywhere. It writes rules_lint's report files and output groups, so
+[`aspect lint`](https://github.com/aspect-build/rules_lint) runs it, without rules_lint as
+a dependency. `--@rules_lean4//lean:lint_fail_on_violation` fails the build on a finding.
 
 The same file shakes the module's imports, as `lake shake` does (which works only on
 module-system files; this one works on both): an import is to remove if nothing used comes
@@ -139,36 +207,39 @@ through it (beyond `Init`), if another import brings it in already (`keep_implie
 those, as `--keep-implied`), or if everything used through it comes through the other
 imports too. In a module-system file a `meta import` is kept (what runs at compile time
 names no constant), and a `public import` is to make private (`import X`) if nothing the
-module exports needs it, read from the module's own `.olean`: its public declarations'
-types, and values where exposed (`keep_public` turns that off). Making an import private
-can break an importer that saw a module through it; that one then imports it itself. Uses are the constants the module's declarations name, so an
-import needed only for notation, a tactic or an attribute shows as unused: keep it with
-`import X -- shake: keep` (after any modifiers: `public import X -- shake: keep`). A module with no declarations of its own (a library's root,
-which gathers it) is not shaken. After removing imports, `bazel run gazelle` drops their deps.
-Removing a module's import can break a module downstream that used it without importing
-it; that one then imports it itself.
+module exports needs it (`keep_public` turns that off). Uses are the constants the module's
+declarations name, so an import needed only for notation, a tactic or an attribute shows as
+unused: keep it with `import X -- shake: keep`. A module with no declarations of its own (a
+library's root) is not shaken.
 
-## Gazelle (`gazelle/lean.axl`)
+## Gazelle (`@rules_lean4//gazelle:lean.axl`)
 
-An Aspect CLI (Orion) extension, read from `ORION_EXTENSIONS_DIR`: keep a copy of
-`@rules_lean4//gazelle:lean.axl` there. `# gazelle:lean_root proofs` in `proofs/BUILD`
-enables it: a module's name is its path
-below that directory. Every directory gets a `lean_library` per file and a `proofs_test`.
-A module-system file's is `is_module`, its imports listed by kind from their modifiers.
+An [Aspect CLI](https://github.com/aspect-build/aspect-gazelle) (Orion) extension, read
+from the directory `ORION_EXTENSIONS_DIR` names: keep a copy of
+`@rules_lean4//gazelle:lean.axl` there (bazel_lib's `write_source_file` keeps it current).
 
-Gazelle does not delete the target of a file that is gone: an Orion extension can delete a
-target by name (`ctx.targets.remove`), but it is shown only its directory's sources, never
-the BUILD file's rules, so it cannot tell which are stale (Bazel then fails on one, `missing
-input file`). `prune.sh` does it, with buildozer: `bazel run @rules_lean4//lean/prune` deletes
-each `lean_library` whose source is gone, in every package git tracks, and its place in
-the `proofs_test` (the test too, with the last of them). Run it before gazelle, which
-then drops the deps on it.
-Imports of this package resolve through gazelle's index. A dependency's resolve by its
-top-level namespace (`Mathlib` → `@mathlib`, in the extension's `EXTERNAL`), and the
-toolchain's own (`Init`, `Std`, `Lean`, `Lake`) need no target.
+- `# gazelle:lean_root proofs/src` enables it: a module's name is its path below that
+  directory (`.` for the workspace root). Every directory below gets a `lean_library` per
+  file and a `proofs_test`; a module-system file's is `is_module`, its imports listed by
+  kind from their modifiers.
+- Imports of your package resolve through gazelle's index; a dependency's by its top-level
+  namespace (`Mathlib` → `@mathlib`, and the packages Mathlib requires);
+  `# gazelle:lean_external Foo=foo,Bar=bar` adds others. The toolchain's own (`Init`,
+  `Std`, `Lean`, `Lake`) need no target.
+
+Gazelle does not delete the target of a file that is gone (an Orion extension is shown a
+directory's sources, never its BUILD file's rules). `bazel run @rules_lean4//lean/prune`
+does: it deletes each `lean_library` whose source is gone, in every package git tracks, and
+its place in the `proofs_test`. Run it before gazelle, which then drops the deps on it.
 
 ## Not yet
 
 - `compiler.postponeCompile`, lake's split of code generation into a `leanir` step.
 - `leanchecker` 4.36 crashes when one run checks several modules, so the test runs it once
   per module.
+- A gazelle extension for gazelle without the Aspect CLI.
+- Lake packages that are not in Mathlib's cache.
+
+## License
+
+Apache 2.0; see `LICENSE`.
