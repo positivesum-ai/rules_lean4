@@ -1,7 +1,5 @@
 load("@rules_lean4//lean:defs.bzl", "lean_library", "lean_proof_test")
 
-# gazelle:lean_root lean/src
-
 # The sources, for //lean:lean_lock_test and //:gazelle_test.
 filegroup(
     name = "lean_srcs",

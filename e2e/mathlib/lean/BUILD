@@ -1,3 +1,6 @@
+# The modules are below src/ (lake's srcDir); this directory (a scratch file) is not one.
+# gazelle:lean_root lean/src
+
 load("@rules_lean4//lean:lock.bzl", "lean_lock")
 
 # The lock of the lake package here (lakefile.toml), whose modules are below src/:

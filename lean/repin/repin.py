@@ -33,69 +33,102 @@ CACHE_URL = "https://cache.mathlib.org/mathlib4-master/f/"
 LOOKUP = re.compile(r"^(?P<module>[^\s:]+): (?P<path>\S+\.ltar)$")
 
 
-MARKS = re.compile(r"/-|-/|--|\n")
+HEADER_WORDS = ("module", "prelude", "public", "meta", "private", "import", "all")
+MODIFIERS = ("public", "meta", "private")
 
 
-def header_lines(text):
-    """The lines of a Lean file with comments removed (block comments nest), lazily."""
-    depth, line, pos = 0, [], 0
-    while mark := MARKS.search(text, pos):
-        if depth == 0:
-            line.append(text[pos : mark.start()])
-        pos = mark.end()
-        token = mark.group()
-        if token == "/-":
-            depth += 1
-        elif token == "-/" and depth:
-            depth -= 1
-        elif token == "--" and depth == 0:
-            # A line comment runs to the end of the line, whatever it holds.
-            end = text.find("\n", pos)
-            pos = len(text) if end < 0 else end
-        elif token == "\n" and depth == 0:
-            yield "".join(line)
-            line = []
-    if depth == 0:
-        line.append(text[pos:])
-    yield "".join(line)
+def header_tokens(text):
+    """The tokens of a Lean file's header, lazily, comments dropped (block comments nest).
+
+    Whitespace, newlines included, only separates tokens, as Lean's lexer has it, so an
+    import may span lines. A doc comment (`/--`, `/-!`) begins a command: the header ends
+    there. `«...»` (an escaped name component) is part of its token, spaces and all.
+    """
+    i, n = 0, len(text)
+    while i < n:
+        if text[i].isspace():
+            i += 1
+        elif text.startswith("--", i):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+        elif text.startswith("/-", i):
+            if text[i + 2 : i + 3] in ("-", "!"):
+                return
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if text.startswith("/-", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("-/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+        else:
+            j = i
+            while j < n and not (text[j].isspace() or text.startswith("--", j) or text.startswith("/-", j)):
+                if text[j] == "«":
+                    end = text.find("»", j)
+                    j = n if end < 0 else end + 1
+                else:
+                    j += 1
+            yield text[i:j]
+            i = j
+
+
+IDENT = re.compile(r"[^\W\d][\w'!?]*")
+
+
+def name_parts(name):
+    """A module name's components, `«...»` unescaped: `«A B».C` -> ["A B", "C"]."""
+    return [p[1:-1] if p.startswith("«") and p.endswith("»") else p for p in re.findall(r"«[^»]*»|[^.]+", name)]
+
+
+def module_name(token):
+    """A module name as Lean writes it: `«...»` kept only where a component needs it."""
+    return ".".join(p if IDENT.fullmatch(p) else f"«{p}»" for p in name_parts(token))
 
 
 def header(path):
     """A Lean file's header: whether it is a module-system file (`module`), and its imports.
 
-    Each import is (module, kinds), its kinds a set of `private` (in a module-system file,
-    one without `public`), `meta` and `all`.
+    The header is `module`? `prelude`? then imports, each `public`? `meta`? `import`
+    `all`? and one module name, as Lean parses it; the first other token ends it. Each
+    import is (module, kinds), its kinds a set of `private` (in a module-system file, one
+    without `public`), `meta` and `all`.
     """
+    tokens = header_tokens(path.read_text(encoding="utf-8"))
     is_module, imports = False, []
-    for line in header_lines(path.read_text(encoding="utf-8")):
-        words = line.split()
-        if not words or words == ["prelude"]:
-            continue
-        if words == ["module"]:
-            is_module = True
-            continue
+    token = next(tokens, None)
+    while token in ("module", "prelude"):
+        is_module = is_module or token == "module"
+        token = next(tokens, None)
+    while token is not None:
         modifiers = set()
-        while words and words[0] in ("public", "meta", "private"):
-            modifiers.add(words[0])
-            words = words[1:]
-        if not words or words[0] != "import":
+        while token in MODIFIERS:
+            modifiers.add(token)
+            token = next(tokens, None)
+        if token != "import":
             break
+        token = next(tokens, None)
         kinds = {"meta"} & modifiers
         if is_module and "public" not in modifiers:
             kinds.add("private")
-        if "all" in words[1:]:
+        if token == "all":
             kinds.add("all")
-        imports += [(m, frozenset(kinds)) for m in words[1:] if m != "all"]
+            token = next(tokens, None)
+        if token is None or token in HEADER_WORDS:
+            break
+        imports.append((module_name(token), frozenset(kinds)))
+        token = next(tokens, None)
     return is_module, imports
 
 
 def header_imports(path):
-    """The modules a Lean file imports: the `import` lines of its header."""
+    """The modules a Lean file imports: its header's."""
     return [m for m, _ in header(path)[1]]
 
 
 def module_file(root, module):
-    return root.joinpath(*module.split(".")).with_suffix(".lean")
+    return root.joinpath(*name_parts(module)).with_suffix(".lean")
 
 
 def version_of(toolchain_file):
