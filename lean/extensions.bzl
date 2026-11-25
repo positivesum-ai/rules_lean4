@@ -221,8 +221,11 @@ def _version_key(version):
     return [int(p) for p in base.split(".")] + [int(rc) if rc else 1 << 30]
 
 def _toolchain(mctx):
-    """The Lean version, and each platform's sha256: the root module's tag, else the newest any
-    module asks for, else DEFAULT_VERSION. An explicit sha256 wins over versions.bzl's."""
+    """The Lean version, and each platform's sha256.
+
+    The root module's tag, else the newest any module asks for, else DEFAULT_VERSION. An
+    explicit sha256 wins over versions.bzl's.
+    """
     tags = [(mod.is_root, tag) for mod in mctx.modules for tag in mod.tags.toolchain]
     root = [tag for is_root, tag in tags if is_root]
     if len(root) > 1:

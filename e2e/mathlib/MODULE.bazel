@@ -1,0 +1,24 @@
+"""A package that uses Mathlib, laid out unlike its lakefile's directory: the lake package is
+lean/, its modules below lean/src (lake's srcDir), a scratch file beside them that is not
+one. Its own module, as a user's is; also the BCR's presubmit."""
+
+module(name = "rules_lean4_e2e_mathlib")
+
+bazel_dep(name = "rules_lean4")
+local_path_override(
+    module_name = "rules_lean4",
+    path = "../..",
+)
+
+bazel_dep(name = "rules_shell", version = "0.6.1")
+bazel_dep(name = "rules_multitool", version = "1.11.1")
+
+lean = use_extension("@rules_lean4//lean:extensions.bzl", "lean")
+lean.toolchain(version = "4.36.0")
+lean.packages(lock = "//lean:lean.lock.json")
+use_repo(lean, "batteries", "mathlib")
+
+# Aspect's gazelle, with Orion, to run the extension (gazelle_test).
+multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")
+multitool.hub(lockfile = "//:tools.lock.json")
+use_repo(multitool, "multitool")

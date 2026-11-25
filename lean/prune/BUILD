@@ -6,6 +6,6 @@ sh_binary(
     name = "prune",
     srcs = ["prune.sh"],
     args = ["$(rootpath @buildozer//:buildozer)"],
-    data = ["@buildozer//:buildozer"],
+    data = ["@buildozer"],
     visibility = ["//visibility:public"],
 )

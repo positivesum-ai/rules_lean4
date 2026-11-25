@@ -2,3 +2,4 @@ bazel-*
 .bazelrc.user
 .lake/
 MODULE.bazel.lock
+__pycache__/

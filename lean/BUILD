@@ -50,3 +50,10 @@ bzl_library(
         ":toolchain",
     ],
 )
+
+bzl_library(
+    name = "lock",
+    srcs = ["lock.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [":toolchain"],
+)

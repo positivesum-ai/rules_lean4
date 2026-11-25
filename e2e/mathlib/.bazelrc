@@ -1,0 +1,4 @@
+common --enable_bzlmod
+common --lockfile_mode=update
+test --test_output=errors
+try-import %workspace%/.bazelrc.user

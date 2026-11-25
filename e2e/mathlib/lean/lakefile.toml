@@ -1,0 +1,19 @@
+# Bazel builds this package (rules_lean4); the lakefile is for the editor and for the
+# lock (`bazel run //lean:lean_lock.update`). Its sources are below src/, not beside it.
+name = "demo"
+version = "0.1.0"
+srcDir = "src"
+# Mathlib is written for Lean's module system and warns importers that are not.
+allowNonModules = true
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.36.0"
+
+[[lean_lib]]
+name = "Demo"
+
+[[lean_exe]]
+name = "demo"
+root = "Main"

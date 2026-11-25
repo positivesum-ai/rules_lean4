@@ -1,22 +1,26 @@
 """Write a Lean package's lock: the prebuilt modules of its dependencies that it reaches.
 
-The lock (`lean.lock.json` beside the lakefile) lists every module of the lake dependencies
-(Mathlib, Batteries, Aesop, ...) that the package's own modules import, directly or not,
-with what Bazel needs to fetch it from Mathlib's cache without running lake: its cache file
-(one `.ltar` per module, named by Mathlib's cache hash), that file's sha256, its lake
-package, and its direct imports, with the kinds of a module-system file's (`private`, those
-without `public`; `meta`; `all`). `@rules_lean4//lean:extensions.bzl` reads it.
+The lock lists every module of the lake dependencies (Mathlib, Batteries, Aesop, ...) that
+the package's own modules import, directly or not, with what Bazel needs to fetch it from
+Mathlib's cache without running lake: its cache file (one `.ltar` per module, named by
+Mathlib's cache hash), that file's sha256, its lake package, and its direct imports, with
+the kinds of a module-system file's (`private`, those without `public`; `meta`; `all`).
+`@rules_lean4//lean:extensions.bzl` reads it.
 
-It reads a lake checkout of the dependencies (`lake update` makes one) and asks Mathlib's
-cache tool for each module's file: `lake exe cache lookup`, which needs the files in the
-local cache, so run `lake exe cache get` in the package first.
-Rerun it after changing the lakefile's requires, `lake update`, or a new import of a
-dependency module the lock does not have yet:
+It is run through a `lean_lock` target (`@rules_lean4//lean:lock.bzl`), declared beside the
+lakefile, which gives it every path: `bazel run //<pkg>:<name>.update`. It reads a lake
+checkout of the dependencies (`lake update` makes one) and asks Mathlib's cache tool for
+each module's file: `lake exe cache lookup`, which needs the files in the local cache, so
+run `lake exe cache get` in the package first. Rerun it after changing the lakefile's
+requires, `lake update`, or a new import of a dependency module the lock does not have yet.
 
-    bazel run @rules_lean4//lean/repin -- <dir>     # the lake package's directory
+With `--check` (the `<name>_test` target) it runs no lake and writes nothing: it checks that
+every module the sources import from outside the package and the toolchain is in the lock,
+and that the lock, `lean-toolchain` and Bazel's Lean are one version.
 """
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -94,26 +98,106 @@ def module_file(root, module):
     return root.joinpath(*module.split(".")).with_suffix(".lean")
 
 
+def version_of(toolchain_file):
+    """`leanprover/lean4:v4.36.0` -> `4.36.0`."""
+    return toolchain_file.read_text().strip().split(":v")[-1]
+
+
+def walk(src_root, exclude):
+    """The Lean files below `src_root`, but `.lake`'s and `exclude`'s (fnmatch patterns over
+    paths relative to `src_root`, `*` crossing `/`: `fixtures/*`)."""
+    for f in sorted(src_root.rglob("*.lean")):
+        rel = f.relative_to(src_root)
+        if ".lake" in rel.parts or any(fnmatch.fnmatch(rel.as_posix(), g) for g in exclude):
+            continue
+        yield f
+
+
+def own_modules(srcs, src_root):
+    """The package's own modules, by name, from their sources below `src_root`."""
+    own = {}
+    for f in srcs:
+        if f.name == "lakefile.lean":
+            continue
+        try:
+            rel = f.relative_to(src_root)
+        except ValueError:
+            sys.exit(f"{f} is not below the src_root {src_root}")
+        own[".".join(rel.with_suffix("").parts)] = f
+    return own
+
+
+def lean_info(lean):
+    """Bazel's Lean: its library directory (Init, Std, Lean, Lake) and its version."""
+
+    def run(*args):
+        return subprocess.run(
+            [lean, *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    version = re.search(r"version (\d+\.\d+\.\d+(?:-rc\d+)?)", run("--version"))
+    if not version:
+        sys.exit(f"{lean} --version: no version")
+    return Path(run("--print-libdir")), version[1]
+
+
+def check(args, own, libdir, lean_version):
+    """The lock covers the package's imports, and every version agrees."""
+    lock = json.loads(Path(args.lock).read_text())
+    toolchain = version_of(Path(args.package_dir) / "lean-toolchain")
+    errors = []
+    if not (lock["lean"] == toolchain == lean_version):
+        errors.append(
+            f"Lean versions differ: the lock {lock['lean']}, lean-toolchain {toolchain}, Bazel's {lean_version}"
+        )
+    for m, f in sorted(own.items()) + [("", None)]:
+        for i in header_imports(f) if f else args.extra:
+            if i in own or i in lock["modules"]:
+                continue
+            if module_file(libdir, i).with_suffix(".olean").exists():
+                continue
+            errors.append(f"{f or 'extra_modules'}: {i} is not in the lock")
+    if errors:
+        update = lock.get("update", "the lock's update target")
+        sys.exit("\n".join(errors) + f"\nRun `bazel run {update}`.")
+    print(f"{args.lock}: covers the {len(own)} modules of {args.package_dir}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--package-dir", required=True, help="the lake package's directory (its lakefile's)")
+    parser.add_argument("--src-root", required=True, help="the directory module names start from (lake's srcDir)")
+    parser.add_argument("--lock", required=True, help="the lock to write")
+    parser.add_argument("--lean", required=True, help="Bazel's lean")
+    parser.add_argument("--lake", default="lake", help="lake, for Mathlib's cache tool (default: from PATH)")
+    parser.add_argument("--cache-url", default=CACHE_URL, help="the cache's file URL prefix")
+    parser.add_argument("--update", default="", help="the label that updates the lock, recorded in it")
+    parser.add_argument("--check", action="store_true", help="check the lock covers the sources; write nothing")
     parser.add_argument(
-        "package", help="the lake package's directory, from the workspace root"
+        "--extra", action="append", default=[], help="a dependency module to lock that no source imports (a linter's)"
     )
+    parser.add_argument("--exclude", action="append", default=[], help="with no srcs, a glob below src-root to skip")
+    parser.add_argument("srcs", nargs="*", help="the package's own sources (default: every .lean below src-root)")
     args = parser.parse_args()
-    workspace = Path(os.environ.get("BUILD_WORKSPACE_DIRECTORY", "."))
-    pkg = (workspace / args.package).resolve()
 
+    # Paths are the workspace's: resolve Bazel's lean (a runfile) first, then move there.
+    lean = os.path.realpath(args.lean)
+    if not args.check:
+        os.chdir(os.environ.get("BUILD_WORKSPACE_DIRECTORY", "."))
+    libdir, lean_version = lean_info(lean)
+    src_root = Path(args.src_root)
+    srcs = [Path(f) for f in args.srcs if f.endswith(".lean")] or list(walk(src_root, args.exclude))
+    if not srcs:
+        sys.exit(f"no Lean sources below {src_root}")
+    own = own_modules(srcs, src_root)
+    if args.check:
+        return check(args, own, libdir, lean_version)
+
+    pkg = Path(args.package_dir).resolve()
     manifest = json.loads((pkg / "lake-manifest.json").read_text())
-    toolchain = (pkg / "lean-toolchain").read_text().strip()
-    libdir = Path(
-        subprocess.run(
-            ["lean", "--print-libdir"],
-            cwd=pkg,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-    )
+    toolchain = version_of(pkg / "lean-toolchain")
+    if toolchain != lean_version:
+        sys.exit(f"{pkg}/lean-toolchain is Lean {toolchain}, Bazel's is {lean_version}: make them one")
 
     # Each dependency's checkout, at the manifest's rev.
     packages = {}
@@ -141,16 +225,9 @@ def main():
             return None
         sys.exit(f"{module}: in no package of the manifest and not in the toolchain")
 
-    # The package's own modules (not .lake) and the dependency modules they reach.
-    own = {
-        ".".join(f.relative_to(pkg).with_suffix("").parts)
-        for f in pkg.rglob("*.lean")
-        if ".lake" not in f.parts and f.name != "lakefile.lean"
-    }
+    # The dependency modules the package's own reach.
     found = {}  # module -> (package, imports with their kinds)
-    stack = [
-        i for m in own for i in header_imports(module_file(pkg, m)) if i not in own
-    ]
+    stack = [i for f in own.values() for i in header_imports(f) if i not in own] + args.extra
     while stack:
         m = stack.pop()
         if m in found:
@@ -166,7 +243,7 @@ def main():
 
     # Each module's cache file, from Mathlib's own cache tool (its hashing is its own).
     lookup = subprocess.run(
-        ["lake", "exe", "cache", "lookup", *sorted(deps)],
+        [args.lake, "exe", "cache", "lookup", *sorted(deps)],
         cwd=pkg,
         capture_output=True,
         text=True,
@@ -201,12 +278,16 @@ def main():
             if of := sorted({i for i, k in imports if i in deps and kind in k}):
                 modules[m][kind] = of
 
-    lock = pkg / "lean.lock.json"
+    lock = Path(args.lock)
     # One module a line, so a change reads as a diff of modules.
     lines = [
         "{",
-        f'  "lean": {json.dumps(toolchain.split(":v")[-1])},',
-        f'  "url": {json.dumps(CACHE_URL)},',
+        f'  "lean": {json.dumps(toolchain)},',
+        f'  "url": {json.dumps(args.cache_url)},',
+    ]
+    if args.update:
+        lines.append(f'  "update": {json.dumps(args.update)},')
+    lines += [
         '  "packages": {'
         + ", ".join(
             f"{json.dumps(p['name'])}: {json.dumps(p['rev'])}"
