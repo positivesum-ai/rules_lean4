@@ -81,3 +81,10 @@ lean_proof_test(
         ":Top",
     ],
 )
+
+# The sources and this file, for //:gazelle_test.
+filegroup(
+    name = "srcs",
+    srcs = glob(["*.lean"]) + ["BUILD"],
+    visibility = ["//:__pkg__"],
+)

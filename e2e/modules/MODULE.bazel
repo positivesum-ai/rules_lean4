@@ -9,6 +9,13 @@ local_path_override(
 )
 
 bazel_dep(name = "rules_shell", version = "0.6.1")
+bazel_dep(name = "rules_multitool", version = "1.11.1")
+bazel_dep(name = "buildozer", version = "8.5.1")
+
+# Aspect's gazelle, with Orion, to run the extension (gazelle_test).
+multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")
+multitool.hub(lockfile = "//:tools.lock.json")
+use_repo(multitool, "multitool")
 
 lean = use_extension("@rules_lean4//lean:extensions.bzl", "lean")
 lean.toolchain(version = "4.36.0")

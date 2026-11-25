@@ -9,6 +9,8 @@ set -euo pipefail
 
 buildozer="$PWD/$1"
 cd "${BUILD_WORKSPACE_DIRECTORY:?run it with bazel run}"
+# The BCR's buildozer is a launcher that reads it (bazel run sets it).
+export BUILD_WORKING_DIRECTORY="${BUILD_WORKING_DIRECTORY:-$PWD}"
 
 # Buildozer's exit code 3 is "nothing changed"; anything else above 0 is an error.
 edit() {
@@ -16,21 +18,23 @@ edit() {
 }
 
 # The packages with Lean targets: BUILD files git tracks or would (so no other worktree's).
-git ls-files --cached --others --exclude-standard -- 'BUILD' '*/BUILD' |
+git ls-files --cached --others --exclude-standard -- 'BUILD' '*/BUILD' 'BUILD.bazel' '*/BUILD.bazel' |
 	while read -r build; do
 		grep -q 'lean_library(' "$build" || continue
 		package=$(dirname "$build")
 		[[ "$package" == . ]] && package=""
-		edit 'print name src' "//$package:%lean_library" |
-			while read -r name src; do
-				case "$src" in
-				*:* | //* | @* | "(missing)") continue ;; # a label, not a file of this package
-				esac
-				[[ -f "${package:-.}/$src" ]] && continue
-				echo "prune: //$package:$name ($src is gone)"
-				edit delete "//$package:$name" >/dev/null
-				edit "remove deps :$name" "//$package:%lean_proof_test" >/dev/null
-			done
+		# Read whole first, so a buildozer error stops prune rather than reading as targets.
+		targets="$(edit 'print name src' "//$package:%lean_library")"
+		[[ -n "$targets" ]] || continue
+		while read -r name src; do
+			case "$src" in
+			*:* | //* | @* | "(missing)") continue ;; # a label, not a file of this package
+			esac
+			[[ -f "${package:-.}/$src" ]] && continue
+			echo "prune: //$package:$name ($src is gone)"
+			edit delete "//$package:$name" >/dev/null
+			edit "remove deps :$name" "//$package:%lean_proof_test" >/dev/null
+		done <<<"$targets"
 		if ! grep -q 'lean_library(' "$build"; then
 			edit delete "//$package:%lean_proof_test" >/dev/null
 		fi

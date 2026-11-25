@@ -1,14 +1,18 @@
 """Generate lean_library targets (@rules_lean4//lean) for Lean 4 sources: one per module.
 
 A Lean package is enabled by `# gazelle:lean_root <dir>` in its BUILD, `<dir>` its path
-from the workspace root (where the lakefile is): a module's name is its file's path below
-it (`proofs/Foo/Order/Lattice.lean` is `Foo.Order.Lattice`). Each directory gets a BUILD with a
+from the workspace root (`.` for the root itself), the directory module names start from
+(lake's `srcDir`): a module's name is its file's path below it (`proofs/Foo/Order/Lattice.lean` is `Foo.Order.Lattice`). Each directory gets a BUILD with a
 target per file, named for it, with the modules it imports as deps: this package's through
 gazelle's index, a lake dependency's from its prebuilt repository (`@mathlib//:Mathlib.X`,
 see @rules_lean4//lean:extensions.bzl), the toolchain's own (Init, Std, Lean, Lake) none. A
 module-system file (`module`) is `is_module`, and the kinds of its imports are listed:
 `private_deps` (imported without `public`), `meta_deps`, `import_all_deps`. A
 `proofs_test` replays the directory's modules through the kernel again (leanchecker).
+
+An import of a lake dependency resolves by its top-level namespace to that package's
+repository (`Mathlib` → `@mathlib`), for Mathlib and the packages it requires by default;
+`# gazelle:lean_external Foo=foo,Bar=bar` adds (or overrides) others.
 """
 
 aspect.gazelle_rule_kind("lean_library", {
@@ -25,7 +29,7 @@ aspect.gazelle_rule_kind("lean_proof_test", {
 })
 
 # Top-level namespaces of lake dependencies -> the repository (`use_repo`d in MODULE.bazel)
-# of their prebuilt modules.
+# of their prebuilt modules: Mathlib's and its dependencies', and `lean_external`'s.
 EXTERNAL = {
     "Mathlib": "mathlib",
     "Batteries": "batteries",
@@ -90,19 +94,35 @@ def header(text):
         imports.extend([(m, kinds) for m in words[1:] if m != "all"])
     return imports, is_module
 
+def external(value):
+    """EXTERNAL, with `lean_external`'s `Namespace=repo,...` added."""
+    out = dict(EXTERNAL)
+    for pair in value.split(","):
+        pair = pair.strip()
+        if not pair:
+            continue
+        ns, eq, repo = pair.partition("=")
+        if not eq or not ns.strip() or not repo.strip():
+            fail("lean_external: {} is not Namespace=repo".format(pair))
+        out[ns.strip()] = repo.strip()
+    return out
+
 def declare_targets(ctx):
     root = ctx.properties["lean_root"]
     if not root:
         return
+    root = "" if root == "." else root.strip("/")
+    external_repos = external(ctx.properties["lean_external"])
     prefix = ctx.rel + "/" if ctx.rel else ""
-    if not (prefix + "x").startswith(root + "/"):
+    if root and not (prefix + "x").startswith(root + "/"):
         fail("{}: below no lean_root ({})".format(ctx.rel, root))
+    start = len(root) + 1 if root else 0
 
     names = []
     for s in ctx.sources:
         if s.path == "lakefile.lean":
             continue
-        module = (prefix + s.path)[len(root) + 1:].removesuffix(".lean").replace("/", ".")
+        module = (prefix + s.path)[start:].removesuffix(".lean").replace("/", ".")
         imports, is_module = header(s.query_results["header"])
         by_kind = {"deps": [], "private_deps": [], "meta_deps": [], "import_all_deps": []}
         for i, kinds in imports:
@@ -110,8 +130,8 @@ def declare_targets(ctx):
             if ns in TOOLCHAIN:
                 continue
             for kind in ["deps"] + [k + "_deps" if k != "all" else "import_all_deps" for k in kinds]:
-                if ns in EXTERNAL:
-                    by_kind[kind].append("@{}//:{}".format(EXTERNAL[ns], i))
+                if ns in external_repos:
+                    by_kind[kind].append("@{}//:{}".format(external_repos[ns], i))
                 else:
                     by_kind[kind].append(aspect.Import(id = i, provider = "lean", src = s.path))
         attrs = {
@@ -144,6 +164,7 @@ aspect.orion_extension(
     id = "lean",
     properties = {
         "lean_root": aspect.Property(type = "string", default = ""),
+        "lean_external": aspect.Property(type = "string", default = ""),
     },
     prepare = lambda cfg: aspect.PrepareResult(
         sources = [aspect.SourceExtensions(".lean")],
