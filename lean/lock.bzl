@@ -59,9 +59,11 @@ def lean_lock(
 
     Args:
         name: the targets' stem.
-        lakefile: the package's lakefile (`lakefile.toml` or `lakefile.lean`), in this
-            Bazel package or below it. Its directory is the lake package: `lake-manifest.json`,
-            `lean-toolchain` and `.lake/` are read beside it.
+        lakefile: the package's lakefile (`lakefile.toml` or `lakefile.lean`): a file of
+            this Bazel package, or a label (`//proofs:lakefile.toml`) in another of this
+            repository. Its directory is the lake package: `lake-manifest.json`,
+            `lean-toolchain` and `.lake/` are read beside it (`lean-toolchain` is a file of
+            the lakefile's Bazel package).
         srcs: the package's own Lean sources (files or filegroups). Every other import is a
             lake dependency's or the toolchain's. Given, `<name>_test` checks the lock
             against them; not given, `.update` reads every `.lean` below `src_root`.
@@ -71,20 +73,30 @@ def lean_lock(
             patterns relative to it (`fixtures/*`). `.lake` is always skipped.
         extra_modules: dependency modules to lock though no source imports them: the lint
             aspect's linters (`Batteries.Tactic.Lint`).
-        lock: the lock to write, relative to this Bazel package.
+        lock: the lock to write: a file of this Bazel package, or a label in another.
         cache_url: the cache's file URL prefix; Mathlib's (`mathlib4-master`) by default.
         lake: lake's path, for `.update`; `lake` from PATH by default.
         **kwargs: common attributes (`tags`, `visibility`, ...) for both targets.
     """
     pkg = native.package_name()
-    lake_dir = lakefile.rpartition("/")[0]
+    lakefile = native.package_relative_label(lakefile)
+    lock = native.package_relative_label(lock)
+    for what, label in [("lakefile", lakefile), ("lock", lock)]:
+        if label.repo_name:
+            fail("lean_lock: the {} must be in this repository: {}".format(what, label))
+    lake_dir = lakefile.name.rpartition("/")[0]
     lean = name + ".lean"
-    _lean_exe(name = lean, visibility = ["//visibility:private"])
+    _lean_exe(
+        name = lean,
+        tags = kwargs.get("tags"),
+        target_compatible_with = kwargs.get("target_compatible_with"),
+        visibility = ["//visibility:private"],
+    )
 
     common = [
-        "--package-dir=" + _join(pkg, lake_dir),
+        "--package-dir=" + _join(lakefile.package, lake_dir),
         "--src-root=" + _join(pkg, src_root),
-        "--lock=" + _join(pkg, lock),
+        "--lock=" + _join(lock.package, lock.name),
         "--lean=$(rootpath :{})".format(lean),
     ]
     if cache_url:
@@ -105,7 +117,7 @@ def lean_lock(
     if not srcs:
         return
 
-    toolchain_file = _join(lake_dir, "lean-toolchain")
+    toolchain_file = lakefile.same_package_label(_join(lake_dir, "lean-toolchain"))
     py_test(
         name = name + "_test",
         srcs = [_REPIN],
