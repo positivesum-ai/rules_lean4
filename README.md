@@ -57,9 +57,9 @@ Write the lock, from a lake checkout of your dependencies:
 bazel run //proofs:lean_lock.update
 ```
 
-Until the lock exists (or while it is for another Lean), `@mathlib` and the other package
-repositories still exist but fail when fetched, saying what to run; the update target
-needs none of them.
+Until the lock exists (or while it is for another Lean, or lacks a module it imports),
+`@mathlib` and the other package repositories still exist but fail when fetched, saying
+what to run; the update target needs none of them.
 
 Then each module is a target (the gazelle extension writes them for you):
 
@@ -151,10 +151,10 @@ modules, the proof test, and an executable whose `main` is in a module-system fi
   (`@mathlib//:Mathlib.Order.Lattice`), its deps its imports, with their kinds. Each
   module's files come from its `.ltar` in Mathlib's cache, fetched against the lock's
   sha256 and unpacked with the toolchain's `leantar`; the repository cache keeps them, and
-  no lake, git or second toolchain runs. A missing lock, or one for another Lean, does not
-  fail the extension (its update target needs the toolchain): the root module's makes its
-  package repositories fail when fetched, naming the target to run; another module's is
-  skipped with a warning. Several locks may bring the same package: at one revision their
+  no lake, git or second toolchain runs. A missing lock, one for another Lean, or one
+  lacking a module it imports does not fail the extension (its update target needs the
+  toolchain): the root module's makes its package repositories fail when fetched, naming
+  the target to run; another module's is skipped with a warning. Several locks may bring the same package: at one revision their
   modules are merged; at two, the root module's wins over another module's, and two of the
   root's make that repository fail when fetched.
 

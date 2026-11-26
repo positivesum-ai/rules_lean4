@@ -270,12 +270,12 @@ def _lean_impl(mctx):
         lean_release(name = "lean_" + p, version = version, platform = p, sha256 = sha256[p])
     lean_toolchains(name = "lean_toolchains")
 
-    # A repository per lake package. A lock that is missing, or for another Lean, does not
-    # fail here: that would stop its own update target, which needs the toolchain. The root
-    # module's lock makes its packages' repositories fail when fetched, saying what to run;
-    # another module's is skipped. Two locks may bring one package: at one revision its
-    # modules are merged; at two, the root module's wins over another's, and two of the
-    # root's make the repository fail when fetched.
+    # A repository per lake package. A lock that is missing, for another Lean, or lacking a
+    # module it imports does not fail here: that would stop its own update target, which
+    # needs the toolchain. The root module's lock makes its packages' repositories fail when
+    # fetched, saying what to run; another module's is skipped. Two locks may bring one
+    # package: at one revision its modules are merged; at two, the root module's wins over
+    # another's, and two of the root's make the repository fail when fetched.
     repos = {}  # name -> struct(rev, url, lock, modules)
     errors = {}  # name -> error, for repositories that fail when fetched
     skipped = {}  # (name, lock) of another module's, conflicting
@@ -295,8 +295,21 @@ def _lean_impl(mctx):
                 continue
             lock = json.decode(mctx.read(tag.lock))
             update = lock.get("update", update)
+
+            # A module imported but not listed (a lock edited by hand, or cut short) would be
+            # a dangling label: as a stale lock, its packages' repositories fail instead.
+            missing = sorted([
+                (i, m)
+                for m, e in lock["modules"].items()
+                for i in e["imports"]
+                if i not in lock["modules"]
+            ])
+            msg = None
             if lock["lean"] != version:
                 msg = "{} is for Lean {}, the toolchain is {}: run {}".format(tag.lock, lock["lean"], version, update)
+            elif missing:
+                msg = "{} lacks {}, which {} imports: run {}".format(tag.lock, missing[0][0], missing[0][1], update)
+            if msg:
                 if not mod.is_root:
                     _warn(msg + " (skipped)")
                     continue
