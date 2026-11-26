@@ -33,7 +33,9 @@ lean_proof_test(
 )
 BUILD
 before="$(grep -c 'lean_library(' "$work/Mods/BUILD")"
-BUILD_WORKSPACE_DIRECTORY="$work" "$prune" "$buildozer"
+# As `bazel run` runs it: no runfiles variables (a test's are set; bazel run's are not).
+env -u RUNFILES_DIR -u RUNFILES_MANIFEST_FILE -u TEST_SRCDIR \
+	BUILD_WORKSPACE_DIRECTORY="$work" "$prune" "$buildozer"
 after="$(grep -c 'lean_library(' "$work/Mods/BUILD")"
 if grep -q '"Plain' "$work/Mods/BUILD" || grep -q ':Plain"' "$work/Mods/BUILD"; then
 	echo "prune left Plain in Mods/BUILD:" >&2

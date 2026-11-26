@@ -8,6 +8,9 @@
 set -euo pipefail
 
 buildozer="$PWD/$1"
+# The BCR's buildozer is a launcher that finds its binary through the runfiles library, which
+# `bazel run` gives no RUNFILES_DIR: it is the directory above this one (the main repository's).
+export RUNFILES_DIR="${RUNFILES_DIR:-$(dirname "$PWD")}"
 cd "${BUILD_WORKSPACE_DIRECTORY:?run it with bazel run}"
 # The BCR's buildozer is a launcher that reads it (bazel run sets it).
 export BUILD_WORKING_DIRECTORY="${BUILD_WORKING_DIRECTORY:-$PWD}"
