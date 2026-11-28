@@ -1,5 +1,10 @@
 # Contributing
 
+rules_lean4 is a community project, not an official Lean or Bazel one, and contributions
+from anyone are welcome. Open an issue for a bug, a question or a change you'd like to
+discuss; send a pull request, with its tests, for a fix or a feature. Contributions are
+under the repository's license, Apache 2.0.
+
 ## Layout
 
 | Path                   | What                                                               |

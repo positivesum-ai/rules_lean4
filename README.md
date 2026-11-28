@@ -4,6 +4,11 @@ Bazel rules for [Lean 4](https://lean-lang.org): one Lean module per target, the
 release as a hermetic toolchain, and Mathlib (and the packages it requires) as prebuilt
 modules from Mathlib's own cache, so nothing of Mathlib is compiled.
 
+> [!NOTE]
+> These are not official rules. They are a community project, not affiliated with or
+> endorsed by the [Lean FRO](https://lean-fro.org), the Lean or Mathlib projects, or Bazel.
+> They are open to everyone: issues, ideas and pull requests are welcome (`CONTRIBUTING.md`).
+
 ```bash
 bazel build //proofs/...                 # type-check every module
 bazel test //proofs/...                  # and replay each through the kernel (leanchecker)
@@ -258,6 +263,14 @@ its place in the `proofs_test`. Run it before gazelle, which then drops the deps
   per module.
 - A gazelle extension for gazelle without the Aspect CLI.
 - Lake packages that are not in Mathlib's cache.
+
+Any of these, or anything else, is a welcome contribution.
+
+## Contributing
+
+rules_lean4 is an open-source community project, and contributions from anyone are welcome:
+bug reports and feature requests as GitHub issues, and fixes, new Lean releases and features
+as pull requests. `CONTRIBUTING.md` covers the layout, the tests and adding a Lean release.
 
 ## License
 
