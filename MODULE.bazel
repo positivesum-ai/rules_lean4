@@ -2,7 +2,7 @@
 
 module(
     name = "rules_lean4",
-    version = "0.0.0",
+    version = "0.1.0",
     bazel_compatibility = [">=8.0.0"],
 )
 

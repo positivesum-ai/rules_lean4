@@ -7,6 +7,12 @@ TAG=$1
 VERSION=${TAG#v}
 PREFIX="rules_lean4-${VERSION}"
 ARCHIVE="rules_lean4-${TAG}.tar.gz"
+# The BCR entry's MODULE.bazel is the tag's: its version must be the tag's.
+MODULE_VERSION=$(git show "${TAG}:MODULE.bazel" | sed -n 's/^    version = "\(.*\)",$/\1/p')
+if [ "${MODULE_VERSION}" != "${VERSION}" ]; then
+	echo "MODULE.bazel's version is ${MODULE_VERSION}, the tag ${TAG}: bump it and tag again." >&2
+	exit 1
+fi
 # The Lean release the notes suggest: the rules' default.
 LEAN=$(sed -n 's/^DEFAULT_VERSION = "\(.*\)"$/\1/p' lean/versions.bzl)
 

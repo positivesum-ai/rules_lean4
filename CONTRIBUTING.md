@@ -53,12 +53,14 @@ bazel run @multitool//tools/gazelle -- -repo_root=$PWD   # with ORION_EXTENSIONS
 
 ## Releasing
 
-Pushing a tag `vX.Y.Z` runs `release.yaml`: the archive and its attestation, the GitHub
-release, then `publish.yaml`, which opens the pull request to the Bazel Central Registry.
-Before the first release:
+1. Set `version` in `MODULE.bazel` to the release's, on `main`. `release_prep.sh` refuses a
+   tag that differs from it.
+2. As `positivesum-bot`, sync its fork (`gh repo sync positivesum-bot/bazel-central-registry`)
+   and push an annotated tag `vX.Y.Z`.
 
-- replace `OWNER` in `.bcr/metadata.template.json` (homepage, repository, the maintainer's
-  `github`) and in `publish.yaml`'s `registry_fork`, and add the maintainer's numeric
-  `github_user_id`; `publish.yaml` refuses to run while `OWNER` is left;
-- fork `bazelbuild/bazel-central-registry` to that owner, and add a token that may push to
-  the fork as the repository secret `BCR_PUBLISH_TOKEN`.
+`release.yaml` then tests, writes the archive and its attestation, and makes the GitHub
+release; `publish.yaml` opens a draft pull request to the Bazel Central Registry from the
+bot's fork, with the repository secret `BCR_PUBLISH_TOKEN` (a classic token of the bot's,
+`repo` and `workflow`). The bot, the module's maintainer, marks it ready for review: the BCR
+counts that as approval. A tag is never moved once its release exists; a broken one is fixed
+by the next version.

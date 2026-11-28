@@ -1,7 +1,5 @@
-# Open a pull request to the Bazel Central Registry for a release (the .bcr/ templates).
-# Needs a fork of bazel-central-registry and a token that may push to it (BCR_PUBLISH_TOKEN).
-# Before the first release, replace OWNER in .bcr/metadata.template.json and below
-# (CONTRIBUTING.md); `preflight` refuses to publish until then.
+# Open a draft pull request to the Bazel Central Registry for a release (the .bcr/ templates),
+# from positivesum-bot's fork, with its classic token (BCR_PUBLISH_TOKEN: repo and workflow).
 name: Publish to BCR
 
 on:
@@ -20,23 +18,17 @@ on:
         type: string
 
 jobs:
-  preflight:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: No placeholders left
-        run: |
-          if grep -n 'OWNER' .bcr/metadata.template.json || grep -n '^ *registry_fork: OWNER/' .github/workflows/publish.yaml; then
-            echo "Replace OWNER there (CONTRIBUTING.md, Releasing) before publishing." >&2
-            exit 1
-          fi
-
   publish:
-    needs: preflight
-    uses: bazel-contrib/publish-to-bcr/.github/workflows/publish.yaml@v0.2.2
+    uses: bazel-contrib/publish-to-bcr/.github/workflows/publish.yaml@v1.7.0
     with:
       tag_name: ${{ inputs.tag_name }}
-      registry_fork: OWNER/bazel-central-registry
+      registry_fork: positivesum-bot/bazel-central-registry
+      # The BCR commit's author; by default it is whoever pushed the tag.
+      author_name: positivesum-bot
+      author_email: source@positivesum.ai
+      # A draft the bot, as the module's maintainer, marks ready: the BCR counts that as approval.
+      draft: true
+      attest: true
     permissions:
       attestations: write
       contents: write

@@ -3,7 +3,9 @@
   "maintainers": [
     {
       "name": "Positivesum.ai",
-      "github": "OWNER"
+      "email": "source@positivesum.ai",
+      "github": "positivesum-bot",
+      "github_user_id": 362088537
     }
   ],
   "repository": ["github:positivesum-ai/rules_lean4"],
