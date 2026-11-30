@@ -238,14 +238,38 @@ library's root) is not shaken.
 
 An [Aspect CLI](https://github.com/aspect-build/aspect-gazelle) (Orion) extension, read
 from the directory `ORION_EXTENSIONS_DIR` names: keep a copy of
-`@rules_lean4//gazelle:lean.axl` there (bazel_lib's `write_source_file` keeps it current).
+`@rules_lean4//gazelle:lean.axl` there (bazel_lib's `write_source_file` keeps it current),
+and set the variable in your `gazelle` target, not only in a shell (direnv's `.envrc`, say).
+A relative path is read from the workspace root:
+
+```starlark
+load("@bazel_lib//lib:write_source_files.bzl", "write_source_file")
+load("@gazelle//:def.bzl", "gazelle")
+
+write_source_file(
+    name = "lean_axl",
+    in_file = "@rules_lean4//gazelle:lean.axl",
+    out_file = ".aspect/gazelle/lean.axl",
+)
+
+gazelle(
+    name = "gazelle",
+    env = {"ORION_EXTENSIONS_DIR": ".aspect/gazelle"},
+    gazelle = "@multitool//tools/gazelle",
+)
+```
+
+Without it gazelle runs without the extension, and does not fail: it warns
+`unknown directive: gazelle:lean_root` and writes no Lean targets, so a new file gets
+none and a new import no dep.
 
 - `# gazelle:lean_root proofs/src`, in that directory's BUILD or one above it, enables it:
   a module's name is its path below that directory (`.` for the workspace root). Every
   directory below gets a `lean_library` per file and a `proofs_test`; a module-system
   file's is `is_module`, its imports listed by kind from their modifiers. Directories not
   below it are left alone. Keep gazelle out of lake's `.lake` (`.gitignore` it, as `lake new`
-  does, or `# gazelle:exclude **/.lake`).
+  does, or `# gazelle:exclude **/.lake`). A new directory's BUILD file takes gazelle's
+  default name, `BUILD.bazel`, unless `# gazelle:build_file_name BUILD` says otherwise.
 - Imports of your package resolve through gazelle's index; a dependency's by its top-level
   namespace (`Mathlib` → `@mathlib`, and the packages Mathlib requires);
   `# gazelle:lean_external Foo=foo,Bar=bar` adds others. The toolchain's own (`Init`,
