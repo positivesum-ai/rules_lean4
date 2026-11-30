@@ -1,5 +1,12 @@
 load("@rules_lean4//lean:defs.bzl", "lean_library", "lean_proof_test")
 
+# The sources and this file, for //:gazelle_test.
+filegroup(
+    name = "srcs",
+    srcs = glob(["*.lean"]) + ["BUILD"],
+    visibility = ["//:__pkg__"],
+)
+
 lean_library(
     name = "All",
     src = "All.lean",
@@ -26,6 +33,16 @@ lean_library(
     module = "Mods.Chain",
     visibility = ["//visibility:public"],
     deps = [":Base"],
+)
+
+lean_library(
+    name = "Extra",
+    src = "Extra.lean",
+    is_module = True,
+    module = "Mods.Extra",
+    private_deps = ["//Mods/New:Leaf"],
+    visibility = ["//visibility:public"],
+    deps = ["//Mods/New:Leaf"],
 )
 
 lean_library(
@@ -75,16 +92,10 @@ lean_proof_test(
         ":All",
         ":Base",
         ":Chain",
+        ":Extra",
         ":Main",
         ":Meta",
         ":Plain",
         ":Top",
     ],
-)
-
-# The sources and this file, for //:gazelle_test.
-filegroup(
-    name = "srcs",
-    srcs = glob(["*.lean"]) + ["BUILD"],
-    visibility = ["//:__pkg__"],
 )

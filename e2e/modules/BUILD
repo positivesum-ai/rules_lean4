@@ -2,6 +2,7 @@
 # private, `meta`, `import all`), a plain file importing them, an executable and its test.
 # The modules are gazelle's (`bazel run gazelle`).
 # gazelle:lean_root .
+# gazelle:build_file_name BUILD
 
 load("@rules_lean4//lean:defs.bzl", "lean_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
@@ -19,18 +20,23 @@ sh_test(
     data = [":main"],
 )
 
-# The gazelle extension generates Mods/BUILD as it is committed.
+# The gazelle extension generates the BUILD files under Mods as they are committed, writes
+# them again when their Lean targets are deleted, and writes one for a new directory.
 sh_test(
     name = "gazelle_test",
     srcs = ["gazelle_test.sh"],
     args = [
         "$(rootpath @multitool//tools/gazelle)",
         "$(rootpath @rules_lean4//gazelle:lean.axl)",
+        "$(rootpath @buildozer//:buildozer)",
     ],
     data = [
         "BUILD",
         "MODULE.bazel",
         "//Mods:srcs",
+        "//Mods/New:srcs",
+        "//Mods/New/Sub:srcs",
+        "@buildozer",
         "@multitool//tools/gazelle",
         "@rules_lean4//gazelle:lean.axl",
     ],
