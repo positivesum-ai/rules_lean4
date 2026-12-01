@@ -1,9 +1,11 @@
 """Bazel rules for Lean 4: one module per target, Mathlib prebuilt from its cache."""
 
 module(
-    name = "rules_lean4",
-    version = "0.1.0",
+    name = "positivesum_rules_lean4",
+    version = "0.1.1",
     bazel_compatibility = [">=8.0.0"],
+    # The registry's name carries the organization's prefix; the labels stay @rules_lean4.
+    repo_name = "rules_lean4",
 )
 
 bazel_dep(name = "platforms", version = "1.0.0")

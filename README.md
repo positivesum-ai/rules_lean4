@@ -34,13 +34,16 @@ Supported: macOS and Linux, on aarch64 and x86_64; Bazel 8 and 9. Windows is not
 `MODULE.bazel`:
 
 ```starlark
-bazel_dep(name = "rules_lean4", version = "0.1.0")
+bazel_dep(name = "positivesum_rules_lean4", version = "0.1.1", repo_name = "rules_lean4")
 
 lean = use_extension("@rules_lean4//lean:extensions.bzl", "lean")
 lean.toolchain(version = "4.36.0")                # as your lean-toolchain says
 lean.packages(lock = "//proofs:lean.lock.json")   # if you use Mathlib
 use_repo(lean, "mathlib")
 ```
+
+The module is `positivesum_rules_lean4` in the Bazel Central Registry; `repo_name` keeps its
+labels `@rules_lean4`, as they are written here and by the gazelle extension.
 
 `proofs/BUILD`, beside your `lakefile.toml` (here `srcDir = "src"`):
 

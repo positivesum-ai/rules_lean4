@@ -25,7 +25,7 @@ cat <<NOTES
 In \`MODULE.bazel\`:
 
 \`\`\`starlark
-bazel_dep(name = "rules_lean4", version = "${VERSION}")
+bazel_dep(name = "positivesum_rules_lean4", version = "${VERSION}", repo_name = "rules_lean4")
 
 lean = use_extension("@rules_lean4//lean:extensions.bzl", "lean")
 lean.toolchain(version = "${LEAN}")

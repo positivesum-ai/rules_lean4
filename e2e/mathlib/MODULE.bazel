@@ -4,9 +4,9 @@ one. Its own module, as a user's is; also the BCR's presubmit."""
 
 module(name = "rules_lean4_e2e_mathlib")
 
-bazel_dep(name = "rules_lean4")
+bazel_dep(name = "positivesum_rules_lean4", repo_name = "rules_lean4")
 local_path_override(
-    module_name = "rules_lean4",
+    module_name = "positivesum_rules_lean4",
     path = "../..",
 )
 
