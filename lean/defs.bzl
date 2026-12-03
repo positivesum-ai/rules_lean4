@@ -10,7 +10,8 @@ gives them.
 - `lean_prebuilt_module`: a module compiled elsewhere (Mathlib's cache, through
   `extensions.bzl`), wrapped as a dependency.
 - `lean_proof_test`: replays modules' proofs through Lean's kernel again (`leanchecker`),
-  apart from the compile.
+  apart from the compile, and fails on a declaration that rests on an axiom it does not
+  allow, a `sorry` among them.
 - `lean_binary`: an executable, its `main` from a module: every module it imports, directly
   or not, compiled from its C and linked by `leanc`, the release's compiler. Only what a
   binary needs builds C objects; building a `lean_library` type-checks it and writes its C.
@@ -320,9 +321,15 @@ def _runfiles_path(f):
     """A file's path under the runfiles root: `<repo>/<path>`, `_main` for this one."""
     return f.short_path[3:] if f.short_path.startswith("../") else "_main/" + f.short_path
 
+# Lean's standard axioms: what `#print axioms` shows of a proof by classical reasoning.
+STANDARD_AXIOMS = ["propext", "Classical.choice", "Quot.sound"]
+
 def _lean_proof_test_impl(ctx):
     lean = ctx.toolchains[TOOLCHAIN_TYPE].lean
     infos = [d[LeanInfo] for d in ctx.attr.deps]
+    for axiom in ctx.attr.axioms:
+        if not axiom or [c for c in axiom.elems() if not (c.isalnum() or c in "._")]:
+            fail("{}: axioms lists `{}`, which is not a declaration's name".format(ctx.label, axiom))
 
     # leanchecker finds modules on LEAN_PATH, by name: one tree of every module's files,
     # as runfiles symlinks (no actions).
@@ -359,15 +366,21 @@ export LEAN_SYSROOT="${{checker%/bin/*}}"
 for module in {modules}; do
   "$checker" --verbose "$module"
 done
+# The kernel accepts any axiom, `sorryAx` (a `sorry`) among them: what each declaration
+# rests on is checked apart, from the same files.
+LEAN_PATH="$runfiles/lean_path" "$runfiles/{lean}" --run "$runfiles/{axioms_src}" {axioms} {modules}
 """.format(
         checker = _runfiles_path(lean.leanchecker),
+        lean = _runfiles_path(lean.lean),
+        axioms_src = _runfiles_path(ctx.file._axioms),
+        axioms = "'" + ",".join(ctx.attr.axioms) + "'",
         stems = " ".join([i.module.replace(".", "/") for i in infos]),
         suffixes = " ".join(_SUFFIXES.values()),
         modules = " ".join([i.module for i in infos]),
     ))
     return [DefaultInfo(
         executable = script,
-        runfiles = ctx.runfiles(files = [lean.leanchecker], transitive_files = lean.files, root_symlinks = tree),
+        runfiles = ctx.runfiles(files = [lean.leanchecker, lean.lean, ctx.file._axioms], transitive_files = lean.files, root_symlinks = tree),
     )]
 
 lean_proof_test = rule(
@@ -376,9 +389,21 @@ lean_proof_test = rule(
 
 Building a lean_library already type-checks it; this checks the .olean it wrote, apart from
 the elaborator that wrote it, as Mathlib's CI does. A module's own declarations, against
-its imports as they are (`leanchecker`, not `--fresh`).""",
+its imports as they are (`leanchecker`, not `--fresh`).
+
+The kernel accepts a proof that rests on any axiom, and a `sorry` is one (`sorryAx`). So the
+test then walks what each of the modules' declarations rests on, through their imports too,
+and fails on an axiom that is not in `axioms`, naming the declaration and the axiom: a
+`sorry`, an `axiom` of your own, the one `native_decide` declares for each use.""",
     attrs = {
         "deps": attr.label_list(providers = [LeanInfo], mandatory = True, doc = "The modules to check."),
+        "axioms": attr.string_list(
+            default = STANDARD_AXIOMS,
+            doc = "The axioms the modules' declarations may rest on, by name: Lean's standard three " +
+                  "by default (`STANDARD_AXIOMS`: `propext`, `Classical.choice`, `Quot.sound`). " +
+                  "The list replaces the default, so `[]` allows none.",
+        ),
+        "_axioms": attr.label(default = Label("//lean:axioms.lean"), allow_single_file = True),
     },
     test = True,
     toolchains = [TOOLCHAIN_TYPE],

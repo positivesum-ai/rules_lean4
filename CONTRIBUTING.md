@@ -10,6 +10,7 @@ under the repository's license, Apache 2.0.
 | Path                   | What                                                               |
 | ---------------------- | ------------------------------------------------------------------ |
 | `lean/defs.bzl`        | the rules: `lean_library`, `lean_proof_test`, `lean_binary`, ...   |
+| `lean/axioms.lean`     | what `lean_proof_test` runs to check declarations' axioms          |
 | `lean/toolchain.bzl`   | the toolchain rule and its type                                    |
 | `lean/extensions.bzl`  | the `lean` module extension: releases and cache packages           |
 | `lean/versions.bzl`    | the Lean releases whose sha256s are known                          |
@@ -18,7 +19,7 @@ under the repository's license, Apache 2.0.
 | `lean/repin/`          | the lock writer (`repin.py`) and its unit tests                    |
 | `lean/prune/`          | deletes the targets of deleted files                               |
 | `gazelle/lean.axl`     | the Aspect CLI gazelle (Orion) extension                           |
-| `e2e/modules`          | its own module: the module system, gazelle and prune (no Mathlib)  |
+| `e2e/modules`          | its own module: modules, axioms, gazelle and prune (no Mathlib)    |
 | `e2e/mathlib`          | its own module: a Mathlib package, its lock, an executable, lint   |
 
 ## Tests

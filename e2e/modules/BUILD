@@ -3,6 +3,7 @@
 # The modules are gazelle's (`bazel run gazelle`).
 # gazelle:lean_root .
 # gazelle:build_file_name BUILD
+# gazelle:exclude Axioms
 
 load("@rules_lean4//lean:defs.bzl", "lean_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")

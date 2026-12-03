@@ -11,7 +11,7 @@ modules from Mathlib's own cache, so nothing of Mathlib is compiled.
 
 ```bash
 bazel build //proofs/...                 # type-check every module
-bazel test //proofs/...                  # and replay each through the kernel (leanchecker)
+bazel test //proofs/...                  # replay each through the kernel, and fail on a `sorry`
 bazel build //proofs/Foo/Order:Lattice   # one module and what it imports
 bazel run //proofs:main                  # an executable, compiled and linked
 ```
@@ -94,8 +94,9 @@ lean_proof_test(
   import_all_deps)`: one Lean file, compiled to its `.olean` and `.ilean`, and for a
   module-system file (`is_module`) to the four other parts below. `deps` are the modules it
   imports directly, of every kind; `LeanInfo` carries the rest.
-- `lean_proof_test(name, deps)`: runs `leanchecker` on each module, which replays its
-  declarations through Lean's kernel against its imports, apart from the compile.
+- `lean_proof_test(name, deps, axioms)`: runs `leanchecker` on each module, which replays its
+  declarations through Lean's kernel against its imports, apart from the compile. Then it
+  checks the axioms each declaration rests on against `axioms` (below).
 - `lean_prebuilt_module`: a module compiled elsewhere, by its files. The package
   repositories below are made of these.
 - `lean_binary(name, main)`: an executable, its `main` from the module `main`, as lake
@@ -115,6 +116,34 @@ aspect compiles the C of every module it imports, directly or not, once per modu
 release's static libraries (Init, Std, Lean, Lake, gmp, libuv, OpenSSL). The first binary
 compiles them all (about 1,600 modules for one that imports a broad slice of Mathlib);
 Bazel caches them for the next.
+
+## `sorry` and axioms
+
+Lean's kernel accepts a proof that rests on any axiom, and a `sorry` is one: it elaborates to
+`sorryAx`, the compile only warns, and `leanchecker` replays it without complaint. So
+`lean_proof_test` also walks what each declaration of its modules rests on (its type and
+value, and those of every constant they name, through imports too) and fails on an axiom
+that `axioms` does not list:
+
+```
+Foo.Order.Lattice: 1 of its declarations rest on axioms that are not allowed:
+  sup_comm: sorryAx (a `sorry`)
+Allowed (lean_proof_test's `axioms`): propext, Classical.choice, Quot.sound.
+```
+
+`axioms` defaults to Lean's standard three (`STANDARD_AXIOMS` in `defs.bzl`), which is what
+`#print axioms` shows of a proof by classical reasoning. So by default the test fails on a
+`sorry`, on an `axiom` of your own, and on `native_decide` (which declares an axiom for each
+use), in the module or in anything its declarations use. The list replaces the default:
+`axioms = []` allows none (constructive proofs only), and
+`axioms = STANDARD_AXIOMS + ["Foo.choice_of_units"]` allows one of your own, by its full
+name. Gazelle leaves the attribute as you set it.
+
+The walk reads the declarations themselves, at every part of a module-system module (a
+theorem's proof is in its private part), never the axioms an `.olean` records for them. It
+sees what is in the environment: an `example` leaves nothing there, so a `sorry` in one is a
+compile warning alone (`options = {"warningAsError": "true"}` on the `lean_library` fails
+the compile on it).
 
 ## The module system
 
@@ -145,7 +174,8 @@ separate `leanir` step) is not supported: the option fails the target.
 
 `e2e/modules` exercises it: a public chain, private imports, `import all`,
 `public meta import` with an elaborator run at compile time, a plain file importing
-modules, the proof test, and an executable whose `main` is in a module-system file.
+modules, the proof test (and, in `Axioms`, what it fails on), and an executable whose
+`main` is in a module-system file.
 
 ## The toolchain and packages (`@rules_lean4//lean:extensions.bzl`)
 
@@ -288,6 +318,8 @@ its place in the `proofs_test`. Run it before gazelle, which then drops the deps
 - `compiler.postponeCompile`, lake's split of code generation into a `leanir` step.
 - `leanchecker` 4.36 crashes when one run checks several modules, so the test runs it once
   per module.
+- Policies for what is not an axiom but is trusted all the same: `unsafe`, `partial`,
+  `@[extern]` and `@[implemented_by]`.
 - A gazelle extension for gazelle without the Aspect CLI.
 - Lake packages that are not in Mathlib's cache.
 

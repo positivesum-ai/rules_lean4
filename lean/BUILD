@@ -10,6 +10,12 @@ toolchain_type(
 
 exports_files(glob(["*.bzl"]))
 
+# What lean_proof_test runs to check the axioms declarations rest on.
+exports_files(
+    ["axioms.lean"],
+    visibility = ["//visibility:public"],
+)
+
 # The lint aspect fails its action on a finding (as rules_lint's fail_on_violation does), rather
 # than writing the exit code for `aspect lint` to read:
 # --@rules_lean4//lean:lint_fail_on_violation
