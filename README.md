@@ -34,7 +34,7 @@ Supported: macOS and Linux, on aarch64 and x86_64; Bazel 8 and 9. Windows is not
 `MODULE.bazel`:
 
 ```starlark
-bazel_dep(name = "positivesum_rules_lean4", version = "0.1.1", repo_name = "rules_lean4")
+bazel_dep(name = "positivesum_rules_lean4", version = "0.1.2", repo_name = "rules_lean4")
 
 lean = use_extension("@rules_lean4//lean:extensions.bzl", "lean")
 lean.toolchain(version = "4.36.0")                # as your lean-toolchain says

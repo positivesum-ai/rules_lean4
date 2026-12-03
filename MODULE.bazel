@@ -2,7 +2,7 @@
 
 module(
     name = "positivesum_rules_lean4",
-    version = "0.1.1",
+    version = "0.1.2",
     bazel_compatibility = [">=8.0.0"],
     # The registry's name carries the organization's prefix; the labels stay @rules_lean4.
     repo_name = "rules_lean4",
