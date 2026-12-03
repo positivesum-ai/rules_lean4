@@ -10,7 +10,7 @@ under the repository's license, Apache 2.0.
 | Path                   | What                                                               |
 | ---------------------- | ------------------------------------------------------------------ |
 | `lean/defs.bzl`        | the rules: `lean_library`, `lean_proof_test`, `lean_binary`, ...   |
-| `lean/axioms.lean`     | what `lean_proof_test` runs to check declarations' axioms          |
+| `lean/axioms.lean`     | `//lean:axioms`, which `lean_proof_test` runs to check axioms      |
 | `lean/toolchain.bzl`   | the toolchain rule and its type                                    |
 | `lean/extensions.bzl`  | the `lean` module extension: releases and cache packages           |
 | `lean/versions.bzl`    | the Lean releases whose sha256s are known                          |

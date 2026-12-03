@@ -2,6 +2,7 @@
 
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load(":defs.bzl", "lean_binary", "lean_library")
 
 toolchain_type(
     name = "toolchain_type",
@@ -10,9 +11,17 @@ toolchain_type(
 
 exports_files(glob(["*.bzl"]))
 
-# What lean_proof_test runs to check the axioms declarations rest on.
-exports_files(
-    ["axioms.lean"],
+# What lean_proof_test runs to check the axioms declarations rest on: compiled, as walking
+# what a module on Mathlib rests on is slow interpreted (`lean --run`).
+lean_library(
+    name = "axioms_main",
+    src = "axioms.lean",
+    module = "RulesLean4.Axioms",
+)
+
+lean_binary(
+    name = "axioms",
+    main = ":axioms_main",
     visibility = ["//visibility:public"],
 )
 

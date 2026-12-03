@@ -126,24 +126,32 @@ value, and those of every constant they name, through imports too) and fails on 
 that `axioms` does not list:
 
 ```
-Foo.Order.Lattice: 1 of its declarations rest on axioms that are not allowed:
+Foo.Order.Lattice: 1 declaration rests on axioms that are not allowed:
   sup_comm: sorryAx (a `sorry`)
 Allowed (lean_proof_test's `axioms`): propext, Classical.choice, Quot.sound.
 ```
 
 `axioms` defaults to Lean's standard three (`STANDARD_AXIOMS` in `defs.bzl`), which is what
 `#print axioms` shows of a proof by classical reasoning. So by default the test fails on a
-`sorry`, on an `axiom` of your own, and on `native_decide` (which declares an axiom for each
-use), in the module or in anything its declarations use. The list replaces the default:
-`axioms = []` allows none (constructive proofs only), and
-`axioms = STANDARD_AXIOMS + ["Foo.choice_of_units"]` allows one of your own, by its full
-name. Gazelle leaves the attribute as you set it.
+`sorry`, on an `axiom` of your own, and on `native_decide`, in the module or in anything its
+declarations use. The list replaces the default: `axioms = []` allows none (constructive
+proofs only), and `axioms = STANDARD_AXIOMS + ["Foo.choice_of_units"]` allows one of your
+own, by its full name. `native_decide` declares an axiom for each use, under a name Lean
+makes up, so the entry `"native_decide"` allows them all. Gazelle leaves the attribute as
+you set it.
 
-The walk reads the declarations themselves, at every part of a module-system module (a
+The failure names the declarations you wrote, and counts those Lean generated for them (an
+inductive's constructors and recursors, a definition's `match_1`) or that are named under
+them. The walk reads the declarations themselves, at every part of a module-system module (a
 theorem's proof is in its private part), never the axioms an `.olean` records for them. It
 sees what is in the environment: an `example` leaves nothing there, so a `sorry` in one is a
 compile warning alone (`options = {"warningAsError": "true"}` on the `lean_library` fails
 the compile on it).
+
+The walk is a Lean program, `@rules_lean4//lean:axioms`, compiled and linked once for a
+toolchain (about 100 MB, as any executable that links Lean). A test's modules are imported
+together and walked once; where they cannot be (two executables' `main` modules in one
+directory), each is walked apart.
 
 ## The module system
 

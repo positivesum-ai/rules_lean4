@@ -328,8 +328,12 @@ def _lean_proof_test_impl(ctx):
     lean = ctx.toolchains[TOOLCHAIN_TYPE].lean
     infos = [d[LeanInfo] for d in ctx.attr.deps]
     for axiom in ctx.attr.axioms:
-        if not axiom or [c for c in axiom.elems() if not (c.isalnum() or c in "._")]:
+        if not axiom or [c for c in axiom.elems() if c.isspace()]:
             fail("{}: axioms lists `{}`, which is not a declaration's name".format(ctx.label, axiom))
+
+    # The axioms allowed, one a line, for the checker to read: a name is not the shell's.
+    allowed = ctx.actions.declare_file(ctx.label.name + ".axioms")
+    ctx.actions.write(allowed, "".join([a + "\n" for a in ctx.attr.axioms]))
 
     # leanchecker finds modules on LEAN_PATH, by name: one tree of every module's files,
     # as runfiles symlinks (no actions).
@@ -368,19 +372,18 @@ for module in {modules}; do
 done
 # The kernel accepts any axiom, `sorryAx` (a `sorry`) among them: what each declaration
 # rests on is checked apart, from the same files.
-LEAN_PATH="$runfiles/lean_path" "$runfiles/{lean}" --run "$runfiles/{axioms_src}" {axioms} {modules}
+LEAN_PATH="$runfiles/lean_path" "$runfiles/{axioms}" "$runfiles/{allowed}" {modules}
 """.format(
         checker = _runfiles_path(lean.leanchecker),
-        lean = _runfiles_path(lean.lean),
-        axioms_src = _runfiles_path(ctx.file._axioms),
-        axioms = "'" + ",".join(ctx.attr.axioms) + "'",
+        axioms = _runfiles_path(ctx.executable._axioms),
+        allowed = _runfiles_path(allowed),
         stems = " ".join([i.module.replace(".", "/") for i in infos]),
         suffixes = " ".join(_SUFFIXES.values()),
         modules = " ".join([i.module for i in infos]),
     ))
     return [DefaultInfo(
         executable = script,
-        runfiles = ctx.runfiles(files = [lean.leanchecker, lean.lean, ctx.file._axioms], transitive_files = lean.files, root_symlinks = tree),
+        runfiles = ctx.runfiles(files = [lean.leanchecker, ctx.executable._axioms, allowed], transitive_files = lean.files, root_symlinks = tree),
     )]
 
 lean_proof_test = rule(
@@ -394,16 +397,19 @@ its imports as they are (`leanchecker`, not `--fresh`).
 The kernel accepts a proof that rests on any axiom, and a `sorry` is one (`sorryAx`). So the
 test then walks what each of the modules' declarations rests on, through their imports too,
 and fails on an axiom that is not in `axioms`, naming the declaration and the axiom: a
-`sorry`, an `axiom` of your own, the one `native_decide` declares for each use.""",
+`sorry`, an `axiom` of your own, the one `native_decide` declares for each use.
+
+The walk is a Lean program (`//lean:axioms`), compiled and linked once for a toolchain.""",
     attrs = {
         "deps": attr.label_list(providers = [LeanInfo], mandatory = True, doc = "The modules to check."),
         "axioms": attr.string_list(
             default = STANDARD_AXIOMS,
             doc = "The axioms the modules' declarations may rest on, by name: Lean's standard three " +
                   "by default (`STANDARD_AXIOMS`: `propext`, `Classical.choice`, `Quot.sound`). " +
-                  "The list replaces the default, so `[]` allows none.",
+                  "The list replaces the default, so `[]` allows none. `native_decide` in it allows " +
+                  "the axioms that tactic declares, one for each use, whatever Lean names them.",
         ),
-        "_axioms": attr.label(default = Label("//lean:axioms.lean"), allow_single_file = True),
+        "_axioms": attr.label(default = Label("//lean:axioms"), executable = True, cfg = "target"),
     },
     test = True,
     toolchains = [TOOLCHAIN_TYPE],
